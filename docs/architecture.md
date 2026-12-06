@@ -2,6 +2,8 @@
 
 This document explains the v1 package boundaries, ownership model, and runtime responsibilities.
 
+The Rust workspace under `crates/` is the canonical implementation for the protocol, agent runtime, stores, provider adapters, MCP, evaluator, toolkit, skills, and HTTP transport. TypeScript remains at browser, React, AG-UI, and browser-MCP boundaries.
+
 ## Design goals
 
 - Keep the agent loop in one place: the server.
@@ -20,12 +22,10 @@ This document explains the v1 package boundaries, ownership model, and runtime r
 ```mermaid
 flowchart LR
   A["@mido-agent/protocol-core"] --> B["@mido-agent/protocol-agui"]
-  A --> C["@mido-agent/server-sdk"]
+  A --> C["mido-server"]
   A --> D["@mido-agent/client-core"]
   A --> E["@mido-agent/client-web"]
   A --> G["MidoClient (Swift Package)"]
-  A --> F["@mido-agent/conformance"]
-  B --> F
   D --> E
 ```
 
@@ -43,7 +43,7 @@ flowchart LR
 - Maps AG-UI events back into `CoreEvent`.
 - Uses a custom namespace for capabilities that do not map cleanly.
 
-### `@mido-agent/server-sdk`
+### `mido-server`
 
 - Owns the only agent loop.
 - Calls the model adapter.
@@ -59,8 +59,8 @@ flowchart LR
 
 Mido's first multi-agent primitives are `supervisor + sub-agents as server tools`.
 The root `AgentRunner` remains the user-visible loop owner. A specialist agent can
-be wrapped with `createAgentTool(...)` and registered as a normal `server` tool.
-For dynamic task decomposition, `createAgentWorkflowTool(...)` lets the root
+be wrapped with `create_agent_tool(...)` and registered as a normal `server` tool.
+For dynamic task decomposition, `create_agent_workflow_tool(...)` lets the root
 model submit a workflow spec with multiple agents and `dependsOn` edges.
 
 Each child agent runs as a separate server run with its own `runId`, optional
@@ -92,6 +92,7 @@ client tools.
 
 - Implements `SSE down + POST up`.
 - Exposes `useAgentRun`, `useToolCalls`, and `usePendingInteractiveTools`.
+- Keeps browser automation tool definitions beside the browser adapter boundary.
 - Provides a minimal reference panel for demo and integration debugging.
 
 ### `MidoClient` Swift Package
@@ -102,9 +103,9 @@ client tools.
 - Surfaces `client_interactive` tool calls as pending snapshot state for app UI approval.
 - Implements `URLSessionSSETransport` for the same `SSE down + POST up` HTTP contract as the web client.
 
-### `@mido-agent/conformance`
+### `mido-conformance`
 
-- Exports the schema bundle for non-TypeScript clients.
+- Exports the schema bundle and generated bindings for non-TypeScript clients.
 - Documents native client rules and event ordering.
 - Provides round-trip checks for AG-UI compatibility.
 
@@ -181,7 +182,7 @@ Agent Skills are instruction/resource packages, not a separate runtime.
 
 Clients can pass `metadata.enabledSkills` as a preference. The server still selects the final skill set and records audit events.
 
-Managed MCP connections live in `@mido-agent/mcp-core`. They track connection state, expose explicit health checks and reconnect helpers, retry a stale tool call once, and return tool refresh diffs. Client SDK refresh can update and remove registered MCP tools. Server SDK refresh returns mapped definitions for the caller to apply deliberately instead of mutating the runner registry while runs may still be active.
+Managed browser MCP connections live in `@mido-agent/mcp-core`. Server-side MCP connections use the Rust `mido-mcp` crate and register mapped tools with `mido-server`.
 
 ## Transport contract
 
@@ -229,7 +230,7 @@ Managed MCP connections live in `@mido-agent/mcp-core`. They track connection st
 Native clients should reuse the same protocol shape, not the web implementation details.
 
 - Use `packages/client-ios` when building an iOS app with Swift Package Manager.
-- Read JSON Schemas from `packages/conformance/schemas` when implementing another native SDK.
-- Follow `packages/conformance/docs/native-client-contract.md`.
+- Read JSON Schemas from `crates/mido-protocol/schemas` or `generated/schemas` when implementing another native SDK.
+- Follow the native client contract documented in this repository's protocol and Swift client tests.
 - Keep local transport, tool bridge, and UI platform-specific.
 - Keep run state, event ordering, and tool IDs protocol-compatible.

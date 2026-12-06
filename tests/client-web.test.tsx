@@ -3,7 +3,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { createAgentClient, type AgentTransport } from '@mido-agent/client-core';
-import { createBrowserSseTransport, usePendingInteractiveTools } from '@mido-agent/client-web';
+import {
+  createBrowserAutomationTools,
+  createBrowserSseTransport,
+  usePendingInteractiveTools
+} from '@mido-agent/client-web';
 import type { CoreEvent, RunResumeRequest, RunStartRequest } from '@mido-agent/protocol-core';
 
 const approvalSchema = {
@@ -104,6 +108,32 @@ describe('client-web', () => {
 
     const events = await collect(await transport.startRun({ messages: [] }));
     expect(events.map(event => event.type)).toEqual(['RUN_STARTED', 'RUN_FINISHED']);
+  });
+
+  it('keeps browser automation tools in the browser package', async () => {
+    const calls: string[] = [];
+    const tools = createBrowserAutomationTools({
+      open: async ({ url }) => {
+        calls.push(`open:${url}`);
+        return { pageId: 'page-1', url };
+      },
+      snapshot: async () => ({ pageId: 'page-1' }),
+      click: async ({ target }) => {
+        calls.push(`click:${target}`);
+        return { clicked: true };
+      },
+      type: async () => ({ typed: true }),
+      wait: async () => ({ waited: true }),
+      screenshot: async () => ({ mimeType: 'image/png' }),
+      extract: async () => ({ data: {} })
+    });
+
+    const open = tools.find(tool => tool.name === 'browser_open');
+    const click = tools.find(tool => tool.name === 'browser_click');
+    await expect(open?.execute?.({ url: 'https://example.com' })).resolves.toMatchObject({ pageId: 'page-1' });
+    await expect(click?.execute?.({ target: 'button[name=save]' })).resolves.toEqual({ clicked: true });
+    expect(click?.executionPolicy).toBe('client_interactive');
+    expect(calls).toEqual(['open:https://example.com', 'click:button[name=save]']);
   });
 });
 

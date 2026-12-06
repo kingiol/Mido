@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/mido-protocol", "crates/mido-server", "crates/mido-http", "crates/mido-store", "crates/mido-evaluator", "crates/mido-mcp", "crates/mido-toolkit", "crates/mido-server-bin", "crates/mido-client", "crates/mido-skills", "crates/mido-conformance"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"

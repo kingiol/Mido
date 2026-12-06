@@ -30,3 +30,6 @@ jobs:
 
       - name: Run release check
         run: pnpm release:check
+
+      - name: Run Rust workspace checks
+        run: cargo test --workspace && cargo check -p mido-server-bin

@@ -1,0 +1,27 @@
+[package]
+name = "mido-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust server runtime for the Mido Agent SDK"
+
+[dependencies]
+async-trait = "0.1"
+async-stream = "0.3"
+futures-core = "0.3"
+futures-util = "0.3"
+mido-protocol = { path = "../mido-protocol" }
+mido-mcp = { path = "../mido-mcp" }
+mido-skills = { path = "../mido-skills" }
+mido-store = { path = "../mido-store" }
+mido-toolkit = { path = "../mido-toolkit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tokio-stream = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

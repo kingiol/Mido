@@ -1,0 +1,17 @@
+[package]
+name = "mido-skills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agent Skills indexing and progressive loading for Mido"
+
+[dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

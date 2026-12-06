@@ -1,7 +1,6 @@
 /// Demo application prompts — centralized prompt management for the Mido iOS demo.
 ///
-/// SDK-layer (infrastructure) prompts live in packages/server-sdk/src/prompts/.
-/// This file contains only demo-specific, user-facing prompt templates.
+/// This file contains demo-specific, user-facing prompt templates.
 
 import Foundation
 

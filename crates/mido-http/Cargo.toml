@@ -1,0 +1,19 @@
+[package]
+name = "mido-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HTTP and SSE transport for the Mido Rust server runtime"
+
+[dependencies]
+axum = "0.8"
+futures-util = "0.3"
+mido-protocol = { path = "../mido-protocol" }
+mido-server = { path = "../mido-server" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "net"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

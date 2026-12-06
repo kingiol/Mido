@@ -1,0 +1,1582 @@
+{
+  "oneOf": [
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "RUN_STARTED"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "const": "assistant"
+            },
+            "textId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "TEXT_START"
+            }
+          },
+          "required": [
+            "type",
+            "textId",
+            "role"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "delta": {
+              "type": "string"
+            },
+            "textId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "TEXT_DELTA"
+            }
+          },
+          "required": [
+            "type",
+            "textId",
+            "delta"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "textId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "TEXT_END"
+            }
+          },
+          "required": [
+            "type",
+            "textId",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "delta": {
+              "type": "string"
+            },
+            "reasoningId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "REASONING_DELTA"
+            }
+          },
+          "required": [
+            "type",
+            "reasoningId",
+            "delta"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "executionPolicy": {
+              "enum": [
+                "server",
+                "client_auto",
+                "client_interactive"
+              ]
+            },
+            "modelName": {
+              "type": "string"
+            },
+            "timeoutMs": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "toolRuntime": {
+              "enum": [
+                "server",
+                "client"
+              ]
+            },
+            "type": {
+              "const": "TOOL_CALL_START"
+            }
+          },
+          "required": [
+            "type",
+            "toolCallId",
+            "toolId",
+            "toolName",
+            "modelName",
+            "toolRuntime",
+            "executionPolicy"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "delta": {
+              "type": "string"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "TOOL_CALL_ARGS"
+            }
+          },
+          "required": [
+            "type",
+            "toolCallId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "executionPolicy": {
+              "enum": [
+                "server",
+                "client_auto",
+                "client_interactive"
+              ]
+            },
+            "modelName": {
+              "type": "string"
+            },
+            "timeoutMs": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "toolRuntime": {
+              "enum": [
+                "server",
+                "client"
+              ]
+            },
+            "type": {
+              "const": "TOOL_CALL_END"
+            }
+          },
+          "required": [
+            "type",
+            "toolCallId",
+            "toolId",
+            "toolName",
+            "modelName",
+            "toolRuntime",
+            "executionPolicy",
+            "args"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "isError": {
+              "type": "boolean"
+            },
+            "modelName": {
+              "type": "string"
+            },
+            "output": {},
+            "toolCallId": {
+              "type": "string"
+            },
+            "toolId": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "toolRuntime": {
+              "enum": [
+                "server",
+                "client"
+              ]
+            },
+            "type": {
+              "const": "TOOL_RESULT"
+            }
+          },
+          "required": [
+            "type",
+            "toolCallId",
+            "toolName",
+            "output"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "modelCallId": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "type": {
+              "const": "MODEL_CALL_START"
+            }
+          },
+          "required": [
+            "type",
+            "modelCallId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "finishReason": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "modelCallId": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "providerRequestId": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "running",
+                "completed",
+                "error",
+                "cancelled"
+              ]
+            },
+            "type": {
+              "const": "MODEL_CALL_END"
+            },
+            "usage": {
+              "additionalProperties": false,
+              "properties": {
+                "inputTokens": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "outputTokens": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "totalTokens": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "type",
+            "modelCallId",
+            "status"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "delta": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": {
+              "const": "STATE_DELTA"
+            }
+          },
+          "required": [
+            "type",
+            "delta"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "finishReason": {
+              "enum": [
+                "completed",
+                "awaiting_client_tool",
+                "cancelled"
+              ]
+            },
+            "pendingToolCallId": {
+              "type": "string"
+            },
+            "pendingToolCallIds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "RUN_FINISHED"
+            }
+          },
+          "required": [
+            "type",
+            "finishReason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eventId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "trace": {
+              "additionalProperties": false,
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "durationMs": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "endedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "run",
+                    "model",
+                    "tool",
+                    "state",
+                    "transport"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parentSpanId": {
+                  "type": "string"
+                },
+                "spanId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "traceId",
+                "spanId",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "sequence",
+            "runId",
+            "messageId",
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "details": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "retryable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "const": "RUN_ERROR"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  ]
+}

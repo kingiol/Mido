@@ -124,46 +124,6 @@ const quickPrompts = [
     label: "Interactive Tool",
     prompt: "delete draft",
   },
-  {
-    group: "Toolkit Tools",
-    label: "Toolkit Workspace",
-    prompt:
-      "Use server__workspace_search to find agent-capability-roadmap.md, then summarize the toolkit section.",
-  },
-  {
-    group: "Toolkit Tools",
-    label: "Toolkit Search",
-    prompt: "Use server__search_web to search for Mido agent SDK and summarize the top results.",
-  },
-  {
-    group: "Toolkit Tools",
-    label: "Toolkit File Read",
-    prompt:
-      "Use server__workspace_read_file to read package.json and tell me the project name.",
-  },
-  {
-    group: "Toolkit Tools",
-    label: "Toolkit Memory",
-    prompt:
-      "Use server__memory_write to remember that the demo favorite color is teal in scope demo, then use server__memory_search to find it.",
-  },
-  {
-    group: "Toolkit Tools",
-    label: "Toolkit Fetch",
-    prompt: "Use server__fetch_url to fetch https://example.com and summarize the page.",
-  },
-  {
-    group: "Agent Workflows",
-    label: "Single Agent",
-    prompt:
-      "Use demoResearchAgent to inspect the Mido server-sdk multi-agent implementation, then summarize what the child agent found.",
-  },
-  {
-    group: "Agent Workflows",
-    label: "Multi Agent",
-    prompt:
-      "Use runAgentWorkflow to create a workflow with two parallel research agents and one writer agent that depends on both research agents. The first research agent should inspect server multi-agent code, the second should inspect the workflow design doc, and the writer should synthesize the results.",
-  },
 ] as const;
 
 const quickPromptGroups = quickPrompts.reduce<
@@ -192,7 +152,6 @@ export function App() {
   const [input, setInput] = useState("weather in shanghai");
   const [providerLabel, setProviderLabel] = useState("loading...");
   const [reasoningLabel, setReasoningLabel] = useState("loading...");
-  const [toolkitLabel, setToolkitLabel] = useState("loading...");
   const [skillCatalogStatus, setSkillCatalogStatus] =
     useState<SkillCatalogStatus>("loading");
   const [skillError, setSkillError] = useState<string | null>(null);
@@ -260,13 +219,11 @@ export function App() {
         setReasoningLabel(
           payload.exposeReasoningEvents === true ? "visible" : "hidden",
         );
-        setToolkitLabel(formatToolkitLabel(payload.toolkit));
       })
       .catch(() => {
         if (!cancelled) {
           setProviderLabel("unavailable");
           setReasoningLabel("unavailable");
-          setToolkitLabel("unavailable");
         }
       });
 
@@ -538,7 +495,6 @@ export function App() {
               Reasoning events: <strong>{reasoningLabel}</strong>
             </div>
             <div>
-              Toolkit core: <strong>{toolkitLabel}</strong>
             </div>
             <div>
               Skills:{" "}
@@ -845,17 +801,6 @@ function formatUsage(
   }, 0);
 
   return totalTokens > 0 ? `${totalTokens}` : "-";
-}
-
-function formatToolkitLabel(value: unknown): string {
-  if (!isRecord(value)) {
-    return "unknown";
-  }
-
-  const enabled = value.enabled === true;
-  const toolCount = typeof value.toolCount === "number" ? value.toolCount : 0;
-  const reason = typeof value.reason === "string" ? value.reason : "unknown";
-  return enabled ? `${toolCount} server tools` : `disabled (${reason})`;
 }
 
 function formatSkillLabel(

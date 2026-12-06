@@ -1,0 +1,250 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "clientTools": {
+      "items": {
+        "allOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "executionPolicy": {
+                "enum": [
+                  "server",
+                  "client_auto",
+                  "client_interactive"
+                ]
+              },
+              "inputSchema": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "metadata": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "modelName": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "resultSchema": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "timeoutMs": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "toolId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "inputSchema",
+              "resultSchema",
+              "executionPolicy"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "executionPolicy": {
+                "enum": [
+                  "client_auto",
+                  "client_interactive"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "contextBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "maxInputTokens": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "reserveOutputTokens": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "targetRatio": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "triggerRatio": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "messages": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "text"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "reasoning"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "args": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "executionPolicy": {
+                      "enum": [
+                        "server",
+                        "client_auto",
+                        "client_interactive"
+                      ]
+                    },
+                    "modelName": {
+                      "type": "string"
+                    },
+                    "toolCallId": {
+                      "type": "string"
+                    },
+                    "toolId": {
+                      "type": "string"
+                    },
+                    "toolName": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "tool-call"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "toolCallId",
+                    "toolName",
+                    "args",
+                    "executionPolicy"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "isError": {
+                      "type": "boolean"
+                    },
+                    "output": {},
+                    "toolCallId": {
+                      "type": "string"
+                    },
+                    "toolId": {
+                      "type": "string"
+                    },
+                    "toolName": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "tool-result"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "toolCallId",
+                    "toolName",
+                    "output"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool",
+              "summary"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "state": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "messages"
+  ],
+  "type": "object"
+}

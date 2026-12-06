@@ -1,4 +1,4 @@
-import { roundTripAgUiEvent } from '@mido-agent/conformance';
+import { roundTripAgUiEvent } from '@mido-agent/protocol-agui';
 import type { CoreEvent } from '@mido-agent/protocol-core';
 
 describe('protocol-agui', () => {

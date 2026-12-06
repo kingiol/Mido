@@ -1,0 +1,48 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": "string"
+    },
+    "executionPolicy": {
+      "enum": [
+        "server",
+        "client_auto",
+        "client_interactive"
+      ]
+    },
+    "inputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "modelName": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "resultSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "timeoutMs": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "toolId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "description",
+    "inputSchema",
+    "resultSchema",
+    "executionPolicy"
+  ],
+  "type": "object"
+}

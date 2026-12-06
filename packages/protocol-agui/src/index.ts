@@ -175,6 +175,8 @@ export function toAgUiEvent(event: CoreEvent): AgUiEvent {
         type: 'RUN_ERROR',
         error: event.error
       };
+    default:
+      throw new Error(`Unsupported CoreEvent type: ${(event as CoreEvent).type}`);
   }
 }
 
@@ -311,6 +313,10 @@ export function fromAgUiEvent(event: AgUiEvent): CoreEvent {
 
       throw new Error(`Unsupported AG-UI event type: ${event.type}`);
   }
+}
+
+export function roundTripAgUiEvent(event: CoreEvent): CoreEvent {
+  return fromAgUiEvent(toAgUiEvent(event));
 }
 
 function commonEventFields(event: AgUiEvent) {

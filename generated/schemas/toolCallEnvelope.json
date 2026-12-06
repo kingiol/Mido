@@ -1,0 +1,61 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "args": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "createdAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "executionPolicy": {
+      "enum": [
+        "server",
+        "client_auto",
+        "client_interactive"
+      ]
+    },
+    "messageId": {
+      "type": "string"
+    },
+    "modelName": {
+      "type": "string"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "timeoutMs": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "toolCallId": {
+      "type": "string"
+    },
+    "toolId": {
+      "type": "string"
+    },
+    "toolName": {
+      "type": "string"
+    },
+    "toolRuntime": {
+      "enum": [
+        "server",
+        "client"
+      ]
+    }
+  },
+  "required": [
+    "runId",
+    "messageId",
+    "toolCallId",
+    "toolId",
+    "toolName",
+    "modelName",
+    "toolRuntime",
+    "executionPolicy",
+    "args",
+    "createdAt"
+  ],
+  "type": "object"
+}

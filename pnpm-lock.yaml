@@ -78,21 +78,6 @@ importers:
         specifier: ^19.2.6
         version: 19.2.6
 
-  packages/conformance:
-    dependencies:
-      '@mido-agent/protocol-agui':
-        specifier: workspace:*
-        version: link:../protocol-agui
-      '@mido-agent/protocol-core':
-        specifier: workspace:*
-        version: link:../protocol-core
-
-  packages/evaluator:
-    dependencies:
-      '@mido-agent/protocol-core':
-        specifier: workspace:*
-        version: link:../protocol-core
-
   packages/mcp-core:
     dependencies:
       '@mido-agent/protocol-core':
@@ -109,24 +94,6 @@ importers:
         version: link:../protocol-core
 
   packages/protocol-core: {}
-
-  packages/server-sdk:
-    dependencies:
-      '@mido-agent/mcp-core':
-        specifier: workspace:*
-        version: link:../mcp-core
-      '@mido-agent/protocol-core':
-        specifier: workspace:*
-        version: link:../protocol-core
-      redis:
-        specifier: ^6.0.0
-        version: 6.0.0
-
-  packages/toolkit-core:
-    dependencies:
-      '@mido-agent/protocol-core':
-        specifier: workspace:*
-        version: link:../protocol-core
 
 packages:
 
@@ -565,42 +532,6 @@ packages:
   '@oxc-project/types@0.132.0':
     resolution: {integrity: sha512-FESMOxil5Se014ui/Eq8fT5uHJo6nIRwH0PfJrZJXs6Gek3ZVFOrpUv3YIZT20m+extU98Hg1Ym72U58rlsxUQ==}
 
-  '@redis/bloom@6.0.0':
-    resolution: {integrity: sha512-P0n5NkV9IIdT6nYXOfMHG83sho8pE7Nay7yw27wOGVLv4DthgvzebpGz6m7VuMTizeJmw3LPw2Xek5wFUhGpVw==}
-    engines: {node: '>= 20.0.0'}
-    peerDependencies:
-      '@redis/client': ^6.0.0
-
-  '@redis/client@6.0.0':
-    resolution: {integrity: sha512-NS4iIT25r24sAjNQ2nSRdCW5jPJoV0rxkBee27oTeR+RXaOu89cjIsrww5rPBaYVGVdL1QCx9uz9141gZiSKdQ==}
-    engines: {node: '>= 20.0.0'}
-    peerDependencies:
-      '@node-rs/xxhash': ^1.1.0
-      '@opentelemetry/api': '>=1 <2'
-    peerDependenciesMeta:
-      '@node-rs/xxhash':
-        optional: true
-      '@opentelemetry/api':
-        optional: true
-
-  '@redis/json@6.0.0':
-    resolution: {integrity: sha512-F+eqFfgPcy57Zs1KW7UtLnBtRk6lxAUIoe7dyZerpm6e+ssYXG/dWJrbrHFYs0b7tt6QBtYpVuukBuM9XqhUAg==}
-    engines: {node: '>= 20.0.0'}
-    peerDependencies:
-      '@redis/client': ^6.0.0
-
-  '@redis/search@6.0.0':
-    resolution: {integrity: sha512-VHuCJ2W0YWFixGZh/l//8JiyOsD4gN+NhjdRAGIoUe0UQ4mtq1NyY2ZJ973XT+vYhaU21XdK8r8oNrd5n7wbzQ==}
-    engines: {node: '>= 20.0.0'}
-    peerDependencies:
-      '@redis/client': ^6.0.0
-
-  '@redis/time-series@6.0.0':
-    resolution: {integrity: sha512-QWhkYsg+3lhBrBf+cbzybtV8LQcSrk7iXIgTaGU+pHNFTkql7TpVRE24ROS6M2ybVIV6O/zxTqfxgxxYiqyw0Q==}
-    engines: {node: '>= 20.0.0'}
-    peerDependencies:
-      '@redis/client': ^6.0.0
-
   '@rolldown/binding-android-arm64@1.0.2':
     resolution: {integrity: sha512-ZS4D1JPGn/MYQN/SYDWftIE/nVsM8j/AFOYEzAoOE2O3NktQOZru+/vYXGbR/qtdLdIfGCP0lcoJiYVzsEz+iQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1037,10 +968,6 @@ packages:
   cliui@9.0.1:
     resolution: {integrity: sha512-k7ndgKhwoQveBL+/1tqGJYNz097I7WOvwbmmU2AR5+magtbjPWQTS1C5vzGkBC8Ym8UWRzfKUzUUqFLypY4Q+w==}
     engines: {node: '>=20'}
-
-  cluster-key-slot@1.1.2:
-    resolution: {integrity: sha512-RMr0FhtfXemyinomL4hrWcYJxmX6deFdCxpJzhDttxgO1+bcCnkk+9drydLVDmAMG7NE6aN/fl4F7ucU/90gAA==}
-    engines: {node: '>=0.10.0'}
 
   color-convert@2.0.1:
     resolution: {integrity: sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==}
@@ -1707,10 +1634,6 @@ packages:
   readdirp@4.1.2:
     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
     engines: {node: '>= 14.18.0'}
-
-  redis@6.0.0:
-    resolution: {integrity: sha512-n9Thfc39OXleEoPT2k5gwKsqY+HfCww3YS71ofcr9KKbkn89bpjU9dToIlD+JRdM3/GYQkwMtVgTxLyed+LptQ==}
-    engines: {node: '>= 20.0.0'}
 
   regexp.prototype.flags@1.5.4:
     resolution: {integrity: sha512-dYqgNSZbDwkaJ2ceRd9ojCGjBq+mOm9LmtXnAnEGyHhN/5R7iDW2TRw3h+o/jCFxus3P2LfWIIiwowAjANm7IA==}
@@ -2395,26 +2318,6 @@ snapshots:
 
   '@oxc-project/types@0.132.0': {}
 
-  '@redis/bloom@6.0.0(@redis/client@6.0.0)':
-    dependencies:
-      '@redis/client': 6.0.0
-
-  '@redis/client@6.0.0':
-    dependencies:
-      cluster-key-slot: 1.1.2
-
-  '@redis/json@6.0.0(@redis/client@6.0.0)':
-    dependencies:
-      '@redis/client': 6.0.0
-
-  '@redis/search@6.0.0(@redis/client@6.0.0)':
-    dependencies:
-      '@redis/client': 6.0.0
-
-  '@redis/time-series@6.0.0(@redis/client@6.0.0)':
-    dependencies:
-      '@redis/client': 6.0.0
-
   '@rolldown/binding-android-arm64@1.0.2':
     optional: true
 
@@ -2747,8 +2650,6 @@ snapshots:
       string-width: 7.2.0
       strip-ansi: 7.2.0
       wrap-ansi: 9.0.2
-
-  cluster-key-slot@1.1.2: {}
 
   color-convert@2.0.1:
     dependencies:
@@ -3429,17 +3330,6 @@ snapshots:
   react@19.2.6: {}
 
   readdirp@4.1.2: {}
-
-  redis@6.0.0:
-    dependencies:
-      '@redis/bloom': 6.0.0(@redis/client@6.0.0)
-      '@redis/client': 6.0.0
-      '@redis/json': 6.0.0(@redis/client@6.0.0)
-      '@redis/search': 6.0.0(@redis/client@6.0.0)
-      '@redis/time-series': 6.0.0(@redis/client@6.0.0)
-    transitivePeerDependencies:
-      - '@node-rs/xxhash'
-      - '@opentelemetry/api'
 
   regexp.prototype.flags@1.5.4:
     dependencies:

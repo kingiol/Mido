@@ -4,6 +4,15 @@ import { createAgentClient, type AgentClient, type AgentTransport, type ClearCon
 import type { ToolCallSnapshot } from '@mido-agent/client-core';
 import type { CoreEvent, RunCancelRequest, RunResumeRequest, RunStartRequest } from '@mido-agent/protocol-core';
 
+export {
+  createBrowserAutomationTools,
+  type BrowserAutomationAdapter,
+  type BrowserToolDefinition,
+  type BrowserToolExecutionPolicy,
+  type BrowserToolPolicyKind,
+  type CreateBrowserAutomationToolsOptions
+} from './browser.js';
+
 export { MIDO_PROTOCOL_VERSION, MIDO_SDK_VERSION } from '@mido-agent/client-core';
 export type {
   AgentClient,

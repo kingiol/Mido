@@ -11,7 +11,7 @@ Mido 现在最有价值的部分不是内置一个完整任务型 agent，而是
 
 ## 当前基础
 
-- agent loop 运行在服务端，由 `@mido-agent/server-sdk` 负责。
+- agent loop 运行在服务端，由 `crates/mido-server` 负责。
 - 客户端通过 `@mido-agent/client-core` 注册本地工具。
 - 工具执行策略分成 `server`、`client_auto` 和 `client_interactive`。
 - 服务端已经支持 opt-in 的 `toolPolicy`，工具可以声明轻量 `metadata.policy`。
@@ -136,7 +136,7 @@ web demo 现在有 Event Timeline，但 tracing 应该成为 SDK 层能力。接
 
 ### 5. Provider 能力抽象（首版已完成）
 
-内部协议是 provider-neutral。首版已经在 `@mido-agent/server-sdk` 增加 `ModelAdapterCapabilities`，并让 runner 在模型调用前检查明确不支持的组合。现有 adapter 覆盖 DeepSeek、Vercel AI stream 归一化、OpenAI-compatible Chat Completions 和 OpenAI Responses。
+内部协议是 provider-neutral。首版已经在 `crates/mido-server` 增加 `ModelAdapterCapabilities`，并让 runner 在模型调用前检查明确不支持的组合。现有 adapter 覆盖 DeepSeek、Vercel AI stream 归一化、OpenAI-compatible Chat Completions 和 OpenAI Responses。
 
 需要覆盖的 provider 类型不止三类。更准确的分层是：
 
@@ -201,7 +201,7 @@ Mido 标准能力命名：
 
 执行阶段：
 
-1. 已在 `server-sdk` 增加 `ModelAdapterCapabilities` 类型，并把 `ModelAdapter` 扩展为可选 `capabilities` 字段。现有 adapter 不需要破坏性改造。
+1. 已在 `mido-server` 增加 `ModelAdapterCapabilities` 类型，并把 `ModelAdapter` 扩展为可选 `capabilities` 字段。现有 adapter 不需要破坏性改造。
 2. 已给 DeepSeek V4 adapter 按 `thinking` 模式声明不同能力。普通 V4 模式支持 tool resume；开启 `thinking` 时继续标记为 `tools.resumeWithResults: false` 和 `reasoning.resumePreservation: required_but_missing`。
 3. 已给 Vercel AI adapter 增加可传入的 capabilities。因为它只是上游 SDK 的 stream 形状，默认能力由接入方传入。
 4. 已在 run 开始时做 capability checks。明确不支持工具调用、工具结果 resume、工具数量、工具名长度、reasoning resume preservation 时会提前返回清晰错误。
@@ -383,11 +383,11 @@ Agent Skills 现在作为服务端 instruction/resource package 存在，不新�
 ## 当前代码参考点
 
 - `packages/protocol-core/src/index.ts`：协议类型、工具执行策略、run events 和 schemas。
-- `packages/server-sdk/src/runner.ts`：服务端 loop、checkpoint、server tools 和 client tool suspension。
-- `packages/server-sdk/src/policy.ts`：opt-in 工具风险策略、默认策略和 policy metadata 解析。
+- `crates/mido-server/src/lib.rs`：服务端 loop、checkpoint、server tools 和 client tool suspension。
+- `crates/mido-server/src/policy.rs`：opt-in 工具风险策略、默认策略和 policy metadata 解析。
 - `packages/client-core/src/index.ts`：客户端 runtime、本地工具注册、自动执行、交互审批和 resume flow。
-- `packages/server-sdk/src/store.ts`：checkpoint stores。
+- `crates/mido-store/src/lib.rs`：checkpoint stores。
 - `packages/mcp-core/src/index.ts`：共享 MCP 连接和工具映射 helpers。
-- `packages/server-sdk/src/adapters/deepseek.ts`：真实 provider adapter，以及 reasoning/tool-call normalization。
-- `packages/toolkit-core/src/index.ts`：可选常用能力工具包，包含 workspace、search/retrieval、browser adapter 和 scoped memory tools。
+- `crates/mido-server/src/adapters.rs`：真实 provider adapter，以及 reasoning/tool-call normalization。
+- `crates/mido-toolkit`：服务端 workspace、retrieval 和 memory primitives。浏览器 automation adapter 位于 `packages/client-web/src/browser.ts`。
 - `apps/web-demo/src/App.tsx`：demo client tools、审批 UI、event timeline 和工具状态展示。

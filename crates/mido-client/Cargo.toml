@@ -1,0 +1,13 @@
+[package]
+name = "mido-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-neutral Mido client event state machine"
+
+[dependencies]
+mido-mcp = { path = "../mido-mcp" }
+mido-protocol = { path = "../mido-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }

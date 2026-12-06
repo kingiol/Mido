@@ -1,0 +1,49 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "attributes": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "durationMs": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "endedAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "run",
+        "model",
+        "tool",
+        "state",
+        "transport"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "parentSpanId": {
+      "type": "string"
+    },
+    "spanId": {
+      "type": "string"
+    },
+    "startedAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "traceId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "traceId",
+    "spanId",
+    "name",
+    "kind"
+  ],
+  "type": "object"
+}

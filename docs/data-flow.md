@@ -154,7 +154,7 @@ stateDiagram-v2
 
 ## Read this with the code
 
-- Server loop: `packages/server-sdk/src/runner.ts`
+- Server loop: `crates/mido-server/src/lib.rs`
 - Client runtime: `packages/client-core/src/index.ts`
 - Browser transport and hooks: `packages/client-web/src/index.tsx`
 - Shared schemas: `packages/protocol-core/src/index.ts`

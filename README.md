@@ -1,6 +1,6 @@
 # Mido Agent SDK
 
-TypeScript-first SDKs for building AI agent applications where the agent loop runs on your server, clients execute local tools, and every run can pause, resume, and be inspected through a stable protocol.
+Rust server-core and TypeScript/browser compatibility SDKs for building AI agent applications where the agent loop runs on your server, clients execute local tools, and every run can pause, resume, and be inspected through a stable protocol.
 
 Mido is designed for products that need more control than a single hosted agent call can provide:
 
@@ -15,26 +15,22 @@ Use Mido when your app needs the model to reason on the server while the client 
 
 ## What is in this repository
 
+Rust migration work is tracked in [`docs/rust-migration.md`](./docs/rust-migration.md). The Rust workspace provides the protocol, server runtime, stores, MCP, evaluator, toolkit, HTTP transport, and a runnable server binary while the browser and native platform boundaries remain in their platform languages.
+
 - `@mido-agent/protocol-core`
   Shared event types, run request types, tool contracts, JSON Schemas, and schema validation helpers.
 - `@mido-agent/protocol-agui`
   Boundary adapter between `CoreEvent` and AG-UI-shaped events.
 - `@mido-agent/mcp-core`
-  Managed MCP connections, health checks, tool refresh diffs, and mapping helpers for server or client runtimes.
-- `@mido-agent/server-sdk`
-  Server-owned agent loop, tool routing, suspend/resume flow, `SessionStore`, durable thread/event stores, tracing, user memory system with autonomous write, and provider adapters including DeepSeek.
+  Browser-compatible managed MCP connections and tool mapping for client runtimes.
+- `mido-server`
+  Rust server-owned agent loop, tool routing, suspend/resume flow, durable stores, tracing, user memory, and provider adapters.
 - `@mido-agent/client-core`
   Transport-agnostic client runtime with local tool registry, pending interactive tool state, and automatic resume for `client_auto` tools.
 - `@mido-agent/client-web`
-  Browser transport, React hooks, and a minimal reference panel.
+  Browser transport, React hooks, browser automation tool definitions, and a minimal reference panel.
 - `MidoClient`
   iOS Swift 6 client SDK packaged with Swift Package Manager under `packages/client-ios`.
-- `@mido-agent/toolkit-core`
-  Optional agent tools for workspace access, web search/fetch, document retrieval, browser automation adapters, and scoped memory.
-- `@mido-agent/conformance`
-  JSON Schema export, native client contract docs, and round-trip conformance helpers.
-- `@mido-agent/evaluator`
-  Offline run metrics, suite aggregation, reproducible run artifacts, deterministic graders, and local smoke/safety reports.
 
 ## Repository map
 
@@ -49,17 +45,23 @@ Use Mido when your app needs the model to reason on the server while the client 
 │   ├── agent-skills.md
 │   ├── plans/
 │   └── archive/
+├── crates/
+│   ├── mido-client/
+│   ├── mido-conformance/
+│   ├── mido-evaluator/
+│   ├── mido-http/
+│   ├── mido-mcp/
+│   ├── mido-protocol/
+│   ├── mido-server/
+│   ├── mido-store/
+│   └── mido-toolkit/
 ├── packages/
 │   ├── client-core/
 │   ├── client-ios/
 │   ├── client-web/
-│   ├── conformance/
-│   ├── evaluator/
 │   ├── mcp-core/
 │   ├── protocol-agui/
-│   ├── protocol-core/
-│   ├── server-sdk/
-│   └── toolkit-core/
+│   └── protocol-core/
 └── tests/
 ```
 
@@ -68,8 +70,7 @@ Use Mido when your app needs the model to reason on the server while the client 
 Use the same Mido SDK version across server and client packages unless the compatibility matrix says otherwise.
 
 ```bash
-pnpm add @mido-agent/server-sdk@0.1.0 @mido-agent/client-core@0.1.0
-pnpm add @mido-agent/client-web@0.1.0
+pnpm add @mido-agent/client-core@0.1.0 @mido-agent/client-web@0.1.0
 ```
 
 For Swift Package Manager, depend on a repository tag:
@@ -80,7 +81,7 @@ For Swift Package Manager, depend on a repository tag:
 
 Use `main` only for local development or testing unreleased changes.
 
-| Mido SDK | Protocol | Server SDK | Web Client | iOS Client |
+| Mido SDK | Protocol | Rust Server | Web Client | iOS Client |
 | --- | --- | --- | --- | --- |
 | `0.1.x` | `mido.protocol.v1` | `0.1.x` | `0.1.x` | `0.1.x` |
 
@@ -102,135 +103,35 @@ Then push one tag for the SDK you want to publish:
 | `protocol-core-v0.2.0` | `@mido-agent/protocol-core` to npm |
 | `protocol-agui-v0.2.0` | `@mido-agent/protocol-agui` to npm |
 | `mcp-core-v0.2.0` | `@mido-agent/mcp-core` to npm |
-| `server-sdk-v0.2.0` | `@mido-agent/server-sdk` to npm |
 | `client-core-v0.2.0` | `@mido-agent/client-core` to npm |
 | `client-web-v0.2.0` | `@mido-agent/client-web` to npm |
-| `toolkit-core-v0.2.0` | `@mido-agent/toolkit-core` to npm |
-| `conformance-v0.2.0` | `@mido-agent/conformance` to npm |
-| `evaluator-v0.2.0` | `@mido-agent/evaluator` to npm |
 | `v0.2.0` | `MidoClient` Swift Package GitHub release |
 
 Example:
 
 ```bash
-git tag server-sdk-v0.2.0
-git push origin server-sdk-v0.2.0
+git tag client-web-v0.2.0
+git push origin client-web-v0.2.0
 ```
 
 npm publishing requires the repository `NPM_TOKEN` secret unless npm trusted publishing is configured. The publish workflow uses npm provenance and creates a GitHub release for the pushed tag. The iOS SDK intentionally uses `v<semver>` tags because Swift Package Manager resolves package versions from SemVer-compatible Git tags.
 
 ## Core design
 
-- The agent loop always runs on the server.
-- The client consumes streamed events and only executes local tools.
-- `server` tools execute immediately inside the server loop.
-- `client_auto` tools execute on the client and resume automatically.
-- `client_interactive` tools surface pending actions to the UI; approval executes the local handler, while rejection resumes without executing it.
-- Client-owned prompt preferences can be set globally with `createAgentClient({ systemPrompt })`, updated with `client.setSystemPrompt(...)`, or provided per run with `sendMessage(text, { systemPrompt })`. Static strings and context-aware provider functions are supported. They are sent with the run request but are not stored in client conversation memory.
-- MCP tools follow the same policy split: server MCP tools become `server` tools, and client MCP tools become `client_auto` tools that are advertised through `RunStartRequest.clientTools`.
-- Server-owned system prompts can be configured with `createAgentRunner({ systemPrompt })` and updated with `runner.setSystemPrompt(...)`. Static strings and context-aware provider functions are supported. When set, client-provided `system` messages are treated as untrusted supplemental preferences and wrapped under the server prompt instead of being passed through as peer instructions.
-- Server-side multi-agent orchestration is supported through `createAgentTool(...)`. A child `AgentRunner` can be wrapped as a normal `server` tool so the root runner keeps ownership of the user-facing conversation while specialists use their own prompts, tools, policies, and stores.
-- Agent Skills are supported as instruction/resource packages. Mido indexes `SKILL.md` frontmatter, progressively loads selected instructions, supports `references/` and `assets/`, emits audit events, and can run `scripts/` only when an explicit sandbox is configured.
-- User Memory persists user facts, preferences, and episode summaries across sessions. `UserMemoryStore` contracts support deterministic text retrieval, content-hash deduplication, and scoped per-user isolation. An autonomous write pipeline extracts candidates from user statements and tool results, evaluates them against policy, and writes or supersedes memories automatically. Memory context is injected into the server system prompt at run start through the existing provider mechanism.
-- Tool policy is opt-in. Existing runners behave the same unless `createAgentRunner({ toolPolicy })` is configured. Tools can add lightweight `metadata.policy` hints such as `risk`, `effects`, and `scopes`; `createDefaultToolPolicy()` hides and blocks destructive non-interactive tools while keeping `client_interactive` tools available for the existing approval flow.
-- The internal protocol stays provider-neutral.
-- AG-UI stays an adapter layer, not the internal source of truth.
-- Durable storage is split into checkpoint storage, thread storage, and event storage so each deployment can choose its own backing store.
+- The agent loop runs in the Rust server workspace.
+- The browser and native clients consume `CoreEvent` streams and execute local tools.
+- `client_auto` tools resume automatically. `client_interactive` tools wait for user approval.
+- Server-side MCP, skills, memory, toolkit primitives, policies, and provider adapters are Rust capabilities.
+- Browser MCP and browser automation remain JavaScript capabilities because they run inside the browser runtime.
+- AG-UI is a TypeScript boundary adapter over the shared protocol.
 
 ## Low-friction tool policy
 
-Policy metadata is passive by default:
+Rust tools carry optional policy metadata with risk, effects, and scopes. The Rust server evaluates that metadata at expose, execute, and resume boundaries.
 
-```ts
-runner.registerTool({
-  name: 'deleteDraft',
-  description: 'Delete a draft',
-  executionPolicy: 'server',
-  inputSchema,
-  resultSchema,
-  metadata: {
-    policy: {
-      risk: 'destructive',
-      effects: ['delete'],
-      scopes: ['draft:delete']
-    }
-  },
-  execute
-});
-```
+## Server workflows
 
-Enable the default policy only when the app is ready to enforce it:
-
-```ts
-const runner = createAgentRunner({
-  modelAdapter,
-  sessionStore,
-  toolPolicy: createDefaultToolPolicy()
-});
-```
-
-The default policy is intentionally quiet: tools without policy metadata are allowed in balanced mode, low-risk tools are allowed, and destructive tools should use `client_interactive` if they need user approval.
-
-## Server multi-agent tools
-
-Use `createAgentTool(...)` when a specialist needs its own prompt, model, tools, or policy, but the root agent should keep ownership of the user-facing conversation:
-
-```ts
-const researchRunner = createAgentRunner({
-  modelAdapter: researchModel,
-  sessionStore,
-  systemPrompt: 'You are a research specialist. Return concise findings.'
-});
-
-const mainRunner = createAgentRunner({
-  modelAdapter: mainModel,
-  sessionStore,
-  systemPrompt: 'You are the supervisor. Delegate research tasks when useful.'
-});
-
-mainRunner.registerTool(createAgentTool({
-  agentId: 'research',
-  name: 'researchAgent',
-  description: 'Delegate focused research tasks and return concise findings.',
-  runner: researchRunner,
-  maxModelCalls: 3,
-  timeoutMs: 60_000
-}));
-```
-
-The child agent runs as a separate server run and returns a compact tool result with `agentId`, `childRunId`, status, output text, and counters.
-
-Use `createAgentWorkflowTool(...)` when the root agent should decide how many agents to create and how they depend on each other:
-
-```ts
-mainRunner.registerTool(createAgentWorkflowTool({
-  name: 'runAgentWorkflow',
-  description: 'Create and coordinate multiple agents for complex tasks.',
-  templates: {
-    research: {
-      description: 'Read-only research specialist.',
-      createRunner: () => createAgentRunner({
-        modelAdapter: researchModel,
-        sessionStore,
-        systemPrompt: 'You are a research specialist.'
-      })
-    }
-  },
-  allowAdHocAgents: true,
-  createAdHocRunner: request => createAgentRunner({
-    modelAdapter: workerModel,
-    sessionStore,
-    systemPrompt: request.agent.systemPrompt
-  }),
-  limits: {
-    maxAgents: 5,
-    maxParallelAgents: 2,
-    maxModelCallsPerAgent: 4
-  }
-}));
-```
-
-The root model can call this one server tool with a DAG-shaped request: agents without `dependsOn` can run concurrently, while dependent agents wait for upstream results. Registered templates are preferred because the server controls their model, prompt, tools, and policy. Ad-hoc agents are allowed only when explicitly enabled and still run through the server-provided factory.
+Rust supports fixed child-agent tools and dependency-aware workflow tools. Workflow validation rejects duplicate agent ids, missing dependencies, excessive agent counts, and dependency cycles before execution.
 
 ## Main flow
 
@@ -256,14 +157,7 @@ See [Docs](./docs/README.md) for the full documentation map and [Roadmap](./docs
 See [Architecture](./docs/architecture.md) for the package boundaries and [Data Flow](./docs/data-flow.md) for the annotated sequence diagrams.
 See [Storage and Tracing](./docs/storage-and-tracing.md) for filesystem persistence, storage interfaces, and run inspector traces.
 See [User Memory](./docs/plans/user-memory-design.md) for the cross-session memory design, autonomous write pipeline, and integration architecture.
-See [Evaluation](./docs/evaluation.md) for metrics, reproducible run artifacts, and no-key local smoke/safety evals.
-
-Run local evaluator checks with:
-
-```bash
-pnpm eval:smoke
-pnpm eval:store
-```
+See [Evaluation](./docs/evaluation.md) for Rust run metrics and deterministic grading.
 
 ## MCP tool mapping
 
@@ -278,22 +172,10 @@ Server-side MCP is useful when credentials and network access should stay in the
 
 ## Agent Skills
 
-Register no-script skills on the server:
+The Rust server indexes `SKILL.md` packages from `MIDO_SKILL_ROOT`, loads selected instructions and resources, and includes them in the server-owned prompt.
 
-```ts
-const skillRegistry = await createAgentSkillRegistry({
-  rootDirs: ['./skills'],
-  maxLoadedSkills: 3,
-  maxPromptBytes: 48_000,
-  auditSink: event => console.log(event)
-});
-
-const runner = createAgentRunner({
-  modelAdapter,
-  sessionStore,
-  systemPrompt: 'Follow the application safety policy.',
-  skillRegistry
-});
+```bash
+MIDO_SKILL_ROOT=./apps/web-demo/skills pnpm demo
 ```
 
 Clients can send preferences without reading skill files:
@@ -327,7 +209,7 @@ Verify the Swift package with:
 swift test --package-path packages/client-ios
 ```
 
-To enable `scripts/`, configure `scriptSandbox` and register `createAgentSkillScriptTool(skillRegistry)`. See [Agent Skills](./docs/agent-skills.md) for the sandbox contract and safety controls.
+Skill scripts remain disabled unless an explicit Rust sandbox integration is configured. See [Agent Skills](./docs/agent-skills.md) for the resource and sandbox contract.
 
 MCP Streamable HTTP connections are wrapped with the managed connection helpers in the web demo. `createManagedMcpHttpConnection` exposes `getStatus`, `subscribe`, `healthCheck`, `reconnect`, `close`, and `refreshTools`. Tool calls retry once after a stale connection failure, and refresh helpers return added, updated, removed, and unchanged tool definitions so applications can update registration without duplicating tools.
 
@@ -335,12 +217,7 @@ MCP Streamable HTTP connections are wrapped with the managed connection helpers 
 
 Mido keeps provider behavior behind `ModelAdapter`. Adapters can also expose `ModelAdapterCapabilities`, so the runner can fail early when a run asks for capabilities the model does not support.
 
-Available server SDK adapter entry points:
-
-- `createDeepSeekModelAdapter` for DeepSeek native Chat Completions-style streaming.
-- `createVercelAiModelAdapter` for Vercel AI SDK stream normalization with caller-provided capabilities.
-- `createOpenAICompatibleModelAdapter` for OpenAI-compatible Chat Completions endpoints such as LiteLLM, OpenRouter, Ollama, vLLM, and LocalAI.
-- `createOpenAIResponsesModelAdapter` for OpenAI native Responses API behavior.
+The Rust server includes DeepSeek, OpenAI-compatible Chat Completions, and OpenAI Responses stream adapters. Provider normalization and capability checks live under `crates/mido-server/src/adapters`.
 
 OpenAI-compatible defaults are intentionally conservative. Pass explicit `capabilities` for production provider checks because compatible endpoints vary in tool calling, usage, request id, and streaming behavior.
 
@@ -350,7 +227,7 @@ OpenAI-compatible defaults are intentionally conservative. Pass explicit `capabi
 pnpm install
 pnpm lint
 pnpm test
-pnpm run generate:schemas
+pnpm run generate:bindings
 pnpm build
 ```
 
@@ -407,7 +284,7 @@ Current provider notes:
 ## Current status
 
 - Core packages compile and build.
-- JSON Schemas are exported under `packages/conformance/schemas`.
+- JSON Schemas are stored under `crates/mido-protocol/schemas` and generated client copies are written under `generated/schemas`.
 - The test suite covers text-only runs, server tools, client auto tools, client interactive tools, AG-UI round trips, duplicate submission idempotency, and the browser SSE transport.
 - Filesystem thread/event stores and `CoreEvent.trace` support provide a local durable storage path for run inspection.
 - Provider adapter capabilities, preflight checks, OpenAI-compatible, and OpenAI Responses adapters are covered by focused tests.

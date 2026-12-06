@@ -108,22 +108,10 @@ value 中可以冗余保存 `scopeHash`、`runId`、`threadId` 等元数据，�
 
 ## 推荐文件系统布局
 
-`@mido-agent/server-sdk` 的文件系统存储应使用 scope-first 布局。`rootDir` 仍然可以配置为项目根目录下的 `.mido-store`：
+Rust server 的文件系统存储使用 scope-first 布局。`MIDO_STORE_DIR` 可以配置为项目根目录下的 `.mido-store`：
 
-```ts
-import {
-  FileSystemEventStore,
-  FileSystemThreadStore,
-  InMemorySessionStore,
-  createAgentRunner
-} from '@mido-agent/server-sdk';
-
-const runner = createAgentRunner({
-  modelAdapter,
-  sessionStore: new InMemorySessionStore(),
-  threadStore: new FileSystemThreadStore({ rootDir: './.mido-store' }),
-  eventStore: new FileSystemEventStore({ rootDir: './.mido-store' })
-});
+```bash
+MIDO_STORE_DIR=./.mido-store pnpm demo
 ```
 
 web demo 可以继续通过 `MIDO_STORE_DIR` 改路径：

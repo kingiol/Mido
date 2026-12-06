@@ -1,0 +1,57 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "runId": {
+      "type": "string"
+    },
+    "stateDelta": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "toolResult": {
+      "additionalProperties": false,
+      "properties": {
+        "isError": {
+          "type": "boolean"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "output": {},
+        "runId": {
+          "type": "string"
+        },
+        "submittedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "toolId": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "messageId",
+        "toolCallId",
+        "toolName",
+        "output",
+        "submittedAt"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "runId",
+    "toolResult"
+  ],
+  "type": "object"
+}

@@ -17,14 +17,14 @@ function resolveReleaseTarget(...args: string[]) {
 
 describe('release target resolver', () => {
   it('resolves an npm SDK release tag', () => {
-    expect(resolveReleaseTarget('server-sdk-v0.1.0')).toEqual({
-      target: 'server-sdk',
+    expect(resolveReleaseTarget('client-core-v0.1.0')).toEqual({
+      target: 'client-core',
       version: '0.1.0',
       kind: 'npm',
-      package_name: '@mido-agent/server-sdk',
-      package_path: 'packages/server-sdk',
-      tag: 'server-sdk-v0.1.0',
-      npm_filter: '@mido-agent/server-sdk'
+      package_name: '@mido-agent/client-core',
+      package_path: 'packages/client-core',
+      tag: 'client-core-v0.1.0',
+      npm_filter: '@mido-agent/client-core'
     });
   });
 

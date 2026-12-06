@@ -1,0 +1,10 @@
+[package]
+name = "mido-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-language protocol conformance helpers for Mido"
+
+[dependencies]
+mido-protocol = { path = "../mido-protocol" }
+serde_json = "1"

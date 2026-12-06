@@ -26,12 +26,6 @@ const targets = {
     packagePath: 'packages/mcp-core',
     tagPrefix: 'mcp-core-v'
   },
-  'server-sdk': {
-    kind: 'npm',
-    packageName: '@mido-agent/server-sdk',
-    packagePath: 'packages/server-sdk',
-    tagPrefix: 'server-sdk-v'
-  },
   'client-core': {
     kind: 'npm',
     packageName: '@mido-agent/client-core',
@@ -43,24 +37,6 @@ const targets = {
     packageName: '@mido-agent/client-web',
     packagePath: 'packages/client-web',
     tagPrefix: 'client-web-v'
-  },
-  'toolkit-core': {
-    kind: 'npm',
-    packageName: '@mido-agent/toolkit-core',
-    packagePath: 'packages/toolkit-core',
-    tagPrefix: 'toolkit-core-v'
-  },
-  conformance: {
-    kind: 'npm',
-    packageName: '@mido-agent/conformance',
-    packagePath: 'packages/conformance',
-    tagPrefix: 'conformance-v'
-  },
-  evaluator: {
-    kind: 'npm',
-    packageName: '@mido-agent/evaluator',
-    packagePath: 'packages/evaluator',
-    tagPrefix: 'evaluator-v'
   },
   'client-ios': {
     kind: 'swift',

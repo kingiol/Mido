@@ -40,27 +40,16 @@ The server indexes only the frontmatter first. Full instructions are loaded only
 
 ## Server integration
 
-```ts
-import {
-  createAgentRunner,
-  createAgentSkillRegistry
-} from '@mido-agent/server-sdk';
+```rust
+let summaries = mido_skills::load_skills_from_directory("./skills").await?;
+let packages = futures_util::stream::iter(summaries.into_iter().take(3))
+    .then(mido_skills::load_skill)
+    .try_collect::<Vec<_>>()
+    .await?;
 
-const skillRegistry = await createAgentSkillRegistry({
-  rootDirs: ['./skills'],
-  maxLoadedSkills: 3,
-  maxPromptBytes: 48_000,
-  auditSink: event => {
-    console.log(event);
-  }
-});
-
-const runner = createAgentRunner({
-  modelAdapter,
-  sessionStore,
-  systemPrompt: 'Follow the application safety policy.',
-  skillRegistry
-});
+let runner = AgentRunner::new(adapter)
+    .with_system_prompt("Follow the application safety policy.")
+    .with_skill_packages(packages);
 ```
 
 The runner composes the server system prompt and selected skill instructions before model invocation. Existing client system prompt wrapping still applies.
@@ -161,39 +150,7 @@ Log at least `skillId`, `digest`, `runId`, selection reason, loaded byte count, 
 
 Scripts stay disabled by default. To enable them, provide a sandbox and register the script tool:
 
-```ts
-import {
-  createAgentRunner,
-  createAgentSkillRegistry,
-  createAgentSkillScriptTool,
-  createDockerAgentSkillSandbox
-} from '@mido-agent/server-sdk';
-
-const skillRegistry = await createAgentSkillRegistry({
-  rootDirs: ['./skills'],
-  scriptSandbox: createDockerAgentSkillSandbox({
-    image: 'node:22-alpine',
-    command: ['node'],
-    network: 'none',
-    memory: '256m',
-    cpus: '1',
-    pidsLimit: 64,
-    timeoutMs: 30_000
-  }),
-  auditSink: event => {
-    console.log(event);
-  }
-});
-
-const runner = createAgentRunner({
-  modelAdapter,
-  sessionStore,
-  toolPolicy,
-  skillRegistry
-});
-
-runner.registerTool(createAgentSkillScriptTool(skillRegistry));
-```
+Rust currently loads instruction, reference, and asset resources. Script execution remains outside the default server binary and requires an explicit sandbox integration before it is enabled.
 
 The default Docker sandbox command uses:
 
