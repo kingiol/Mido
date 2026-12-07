@@ -131,6 +131,70 @@ pub struct McpPromptResult {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpCompletionResult {
+    pub completion: McpCompletionValues,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpCompletionValues {
+    pub values: Vec<String>,
+    #[serde(default)]
+    pub total: Option<u32>,
+    #[serde(default)]
+    pub has_more: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpCompletionArgument {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type")]
+pub enum McpCompletionReference {
+    #[serde(rename = "ref/prompt")]
+    Prompt { name: String },
+    #[serde(rename = "ref/resource")]
+    Resource { uri: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpNotification {
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTaskStatus {
+    Working,
+    InputRequired,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpTask {
+    pub task_id: String,
+    pub status: McpTaskStatus,
+    #[serde(default)]
+    pub status_message: Option<String>,
+    #[serde(default)]
+    pub poll_interval: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpTaskPage {
+    pub tasks: Vec<McpTask>,
+    #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct McpElicitationRequest {
     pub message: String,
     #[serde(default)]
@@ -207,6 +271,8 @@ pub type McpElicitationHandler = Arc<
         + Sync,
 >;
 
+pub type McpNotificationHandler = Arc<dyn Fn(McpNotification) + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct McpRequestOptions {
     pub cancellation: Option<CancellationToken>,
@@ -250,6 +316,12 @@ pub enum McpError {
     Request(String),
     #[error("MCP protocol error: {0}")]
     Protocol(String),
+    #[error("MCP JSON-RPC error {code}: {message}")]
+    JsonRpc {
+        code: i64,
+        message: String,
+        data: Option<Value>,
+    },
     #[error("MCP capability is unsupported: {0}")]
     Unsupported(String),
     #[error("MCP server does not advertise capability: {0}")]
@@ -291,6 +363,14 @@ pub trait McpToolClient: Send + Sync {
         Err(McpError::Unsupported("resource read".into()))
     }
 
+    async fn subscribe_resource(&self, _uri: &str) -> Result<(), McpError> {
+        Err(McpError::Unsupported("resource subscribe".into()))
+    }
+
+    async fn unsubscribe_resource(&self, _uri: &str) -> Result<(), McpError> {
+        Err(McpError::Unsupported("resource unsubscribe".into()))
+    }
+
     async fn list_prompts(&self, _cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
         Err(McpError::Unsupported("prompts".into()))
     }
@@ -302,6 +382,30 @@ pub trait McpToolClient: Send + Sync {
     ) -> Result<McpPromptResult, McpError> {
         Err(McpError::Unsupported("prompt get".into()))
     }
+
+    async fn complete_prompt(
+        &self,
+        _reference: McpCompletionReference,
+        _argument: McpCompletionArgument,
+    ) -> Result<McpCompletionResult, McpError> {
+        Err(McpError::Unsupported("prompt completion".into()))
+    }
+
+    async fn list_tasks(&self, _cursor: Option<&str>) -> Result<McpTaskPage, McpError> {
+        Err(McpError::Unsupported("tasks".into()))
+    }
+
+    async fn get_task(&self, _task_id: &str) -> Result<McpTask, McpError> {
+        Err(McpError::Unsupported("tasks".into()))
+    }
+
+    async fn get_task_result(&self, _task_id: &str) -> Result<JsonValue, McpError> {
+        Err(McpError::Unsupported("tasks".into()))
+    }
+
+    async fn cancel_task(&self, _task_id: &str) -> Result<McpTask, McpError> {
+        Err(McpError::Unsupported("tasks".into()))
+    }
 }
 
 #[derive(Clone)]
@@ -312,6 +416,7 @@ pub struct StreamableHttpClient {
     client_version: String,
     state: Arc<Mutex<ConnectionState>>,
     elicitation_handler: Option<McpElicitationHandler>,
+    notification_handler: Option<McpNotificationHandler>,
 }
 
 #[derive(Default)]
@@ -335,11 +440,17 @@ impl StreamableHttpClient {
             client_version: client_version.into(),
             state: Arc::new(Mutex::new(ConnectionState::default())),
             elicitation_handler: None,
+            notification_handler: None,
         }
     }
 
     pub fn with_elicitation_handler(mut self, handler: McpElicitationHandler) -> Self {
         self.elicitation_handler = Some(handler);
+        self
+    }
+
+    pub fn with_notification_handler(mut self, handler: McpNotificationHandler) -> Self {
+        self.notification_handler = Some(handler);
         self
     }
 
@@ -483,6 +594,10 @@ impl StreamableHttpClient {
                         self.handle_http_elicitation(&value).await?;
                         continue;
                     }
+                    if let Some(method) = value.get("method").and_then(Value::as_str) {
+                        self.dispatch_notification(method, value.get("params").cloned());
+                        continue;
+                    }
                     if value.get("id") == Some(&json!(id)) {
                         response_value = Some(value);
                     }
@@ -495,6 +610,8 @@ impl StreamableHttpClient {
                     dispatch_progress(&value, options.on_progress.as_ref());
                 } else if value.get("method") == Some(&Value::String("elicitation/create".into())) {
                     self.handle_http_elicitation(&value).await?;
+                } else if let Some(method) = value.get("method").and_then(Value::as_str) {
+                    self.dispatch_notification(method, value.get("params").cloned());
                 } else if value.get("id") == Some(&json!(id)) {
                     response_value = Some(value);
                 }
@@ -508,7 +625,7 @@ impl StreamableHttpClient {
                 )
             })?;
         if let Some(error) = value.get("error") {
-            return Err(McpError::Protocol(error.to_string()));
+            return Err(parse_jsonrpc_error(error));
         }
         Ok(value.get("result").cloned().unwrap_or(value))
     }
@@ -557,6 +674,15 @@ impl StreamableHttpClient {
             .error_for_status()
             .map_err(|error| McpError::Request(error.to_string()))?;
         Ok(())
+    }
+
+    fn dispatch_notification(&self, method: &str, params: Option<Value>) {
+        if let Some(handler) = &self.notification_handler {
+            handler(McpNotification {
+                method: method.to_owned(),
+                params,
+            });
+        }
     }
 
     async fn send_cancelled(&self, id: u64) -> Result<(), McpError> {
@@ -781,6 +907,20 @@ impl McpToolClient for ManagedMcpClient {
         self.inner.read_resource(uri).await
     }
 
+    async fn subscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.subscribe_resource(uri).await
+    }
+
+    async fn unsubscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.unsubscribe_resource(uri).await
+    }
+
     async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
         if self.status().await.state != McpConnectionState::Ready {
             self.connect().await?;
@@ -797,6 +937,45 @@ impl McpToolClient for ManagedMcpClient {
             self.connect().await?;
         }
         self.inner.get_prompt(name, arguments).await
+    }
+
+    async fn complete_prompt(
+        &self,
+        reference: McpCompletionReference,
+        argument: McpCompletionArgument,
+    ) -> Result<McpCompletionResult, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.complete_prompt(reference, argument).await
+    }
+
+    async fn list_tasks(&self, cursor: Option<&str>) -> Result<McpTaskPage, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.list_tasks(cursor).await
+    }
+
+    async fn get_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.get_task(task_id).await
+    }
+
+    async fn get_task_result(&self, task_id: &str) -> Result<JsonValue, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.get_task_result(task_id).await
+    }
+
+    async fn cancel_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.cancel_task(task_id).await
     }
 }
 
@@ -909,6 +1088,26 @@ impl McpToolClient for StreamableHttpClient {
             })
     }
 
+    async fn subscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("resources").await?;
+        self.request("resources/subscribe", json!({"uri": uri}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn unsubscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("resources").await?;
+        self.request("resources/unsubscribe", json!({"uri": uri}))
+            .await
+            .map(|_| ())
+    }
+
     async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
         if !self.state.lock().await.initialized {
             self.connect().await?;
@@ -939,6 +1138,71 @@ impl McpToolClient for StreamableHttpClient {
                 "prompts/get",
                 json!({ "name": name, "arguments": arguments.unwrap_or_default() }),
             )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn complete_prompt(
+        &self,
+        reference: McpCompletionReference,
+        argument: McpCompletionArgument,
+    ) -> Result<McpCompletionResult, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("completion").await?;
+        let result = self
+            .request(
+                "completion/complete",
+                json!({"ref": reference, "argument": argument}),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn list_tasks(&self, cursor: Option<&str>) -> Result<McpTaskPage, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("tasks").await?;
+        let result = self
+            .request(
+                "tasks/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("tasks").await?;
+        let result = self
+            .request("tasks/get", json!({"taskId": task_id}))
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_task_result(&self, task_id: &str) -> Result<JsonValue, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("tasks").await?;
+        self.request("tasks/result", json!({"taskId": task_id}))
+            .await
+    }
+
+    async fn cancel_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.ensure_capability("tasks").await?;
+        let result = self
+            .request("tasks/cancel", json!({"taskId": task_id}))
             .await?;
         serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
     }
@@ -1116,7 +1380,7 @@ impl StdioMcpClient {
                 }
                 if message.get("id") == Some(&json!(id)) {
                     if let Some(error) = message.get("error") {
-                        return Err(McpError::Protocol(error.to_string()));
+                        return Err(parse_jsonrpc_error(error));
                     }
                     return Ok(message.get("result").cloned().unwrap_or(Value::Null));
                 }
@@ -1242,6 +1506,28 @@ impl McpToolClient for StdioMcpClient {
             .map_err(|error| McpError::Protocol(error.to_string()))
     }
 
+    async fn subscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        self.connect().await?;
+        self.request(
+            "resources/subscribe",
+            json!({"uri": uri}),
+            McpRequestOptions::default(),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn unsubscribe_resource(&self, uri: &str) -> Result<(), McpError> {
+        self.connect().await?;
+        self.request(
+            "resources/unsubscribe",
+            json!({"uri": uri}),
+            McpRequestOptions::default(),
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
         self.connect().await?;
         let result = self
@@ -1266,6 +1552,70 @@ impl McpToolClient for StdioMcpClient {
             .request(
                 "prompts/get",
                 json!({"name":name,"arguments":arguments.unwrap_or_default()}),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn complete_prompt(
+        &self,
+        reference: McpCompletionReference,
+        argument: McpCompletionArgument,
+    ) -> Result<McpCompletionResult, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "completion/complete",
+                json!({"ref": reference, "argument": argument}),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn list_tasks(&self, cursor: Option<&str>) -> Result<McpTaskPage, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "tasks/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "tasks/get",
+                json!({"taskId": task_id}),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_task_result(&self, task_id: &str) -> Result<JsonValue, McpError> {
+        self.connect().await?;
+        self.request(
+            "tasks/result",
+            json!({"taskId": task_id}),
+            McpRequestOptions::default(),
+        )
+        .await
+    }
+
+    async fn cancel_task(&self, task_id: &str) -> Result<McpTask, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "tasks/cancel",
+                json!({"taskId": task_id}),
                 McpRequestOptions::default(),
             )
             .await?;
@@ -1323,6 +1673,19 @@ pub async fn list_all_prompts(client: &dyn McpToolClient) -> Result<Vec<McpPromp
         cursor = page.next_cursor;
         if cursor.is_none() {
             return Ok(prompts);
+        }
+    }
+}
+
+pub async fn list_all_tasks(client: &dyn McpToolClient) -> Result<Vec<McpTask>, McpError> {
+    let mut cursor = None;
+    let mut tasks = Vec::new();
+    loop {
+        let page = client.list_tasks(cursor.as_deref()).await?;
+        tasks.extend(page.tasks);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(tasks);
         }
     }
 }
@@ -1413,6 +1776,18 @@ fn parse_mcp_line(line: &str) -> Option<Value> {
     serde_json::from_str(payload).ok()
 }
 
+fn parse_jsonrpc_error(error: &Value) -> McpError {
+    McpError::JsonRpc {
+        code: error.get("code").and_then(Value::as_i64).unwrap_or(-32000),
+        message: error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("MCP JSON-RPC request failed")
+            .to_owned(),
+        data: error.get("data").cloned(),
+    }
+}
+
 fn dispatch_progress(
     value: &Value,
     on_progress: Option<&Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
@@ -1490,5 +1865,25 @@ mod tests {
         assert!(capabilities.supports("resources"));
         assert!(capabilities.supports("prompts"));
         assert!(!capabilities.supports("sampling"));
+    }
+
+    #[test]
+    fn serializes_completion_references_and_task_statuses() {
+        let reference = McpCompletionReference::Prompt {
+            name: "greet".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(reference).expect("reference"),
+            json!({
+                "type": "ref/prompt",
+                "name": "greet"
+            })
+        );
+        let task: McpTask = serde_json::from_value(json!({
+            "taskId": "task-1",
+            "status": "working"
+        }))
+        .expect("task");
+        assert_eq!(task.status, McpTaskStatus::Working);
     }
 }

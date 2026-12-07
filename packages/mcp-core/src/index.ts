@@ -97,6 +97,20 @@ export interface McpPromptResult {
   messages: McpPromptMessage[];
 }
 
+export type McpTaskStatus = 'working' | 'input_required' | 'completed' | 'failed' | 'cancelled';
+
+export interface McpTask {
+  taskId: string;
+  status: McpTaskStatus;
+  statusMessage?: string;
+  pollInterval?: number;
+}
+
+export interface McpTaskPage {
+  tasks: McpTask[];
+  nextCursor?: string;
+}
+
 export interface McpResourceClient {
   listResources(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resources: McpResource[]; nextCursor?: string }>;
   listResourceTemplates(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resourceTemplates: McpResourceTemplate[]; nextCursor?: string }>;
@@ -111,7 +125,14 @@ export interface McpPromptClient {
   complete?(params: { ref: { type: 'ref/prompt'; name: string } | { type: 'ref/resource'; uri: string }; argument: { name: string; value: string } }, options?: McpRequestOptions): Promise<unknown>;
 }
 
-export type McpClient = McpToolClient & McpResourceClient & McpPromptClient;
+export interface McpTaskClient {
+  listTasks(params?: { cursor?: string }, options?: McpRequestOptions): Promise<McpTaskPage>;
+  getTask(params: { taskId: string }, options?: McpRequestOptions): Promise<McpTask>;
+  getTaskResult(params: { taskId: string }, options?: McpRequestOptions): Promise<unknown>;
+  cancelTask(params: { taskId: string }, options?: McpRequestOptions): Promise<McpTask>;
+}
+
+export type McpClient = McpToolClient & McpResourceClient & McpPromptClient & McpTaskClient;
 
 export interface McpHttpClientConnection {
   client: McpClient;
@@ -170,7 +191,7 @@ export interface McpToolRefreshResult {
   unchanged: McpTool[];
 }
 
-export interface McpManagedConnection<Connection extends McpManagedConnectionHandle = McpManagedConnectionHandle> extends McpToolClient, McpResourceClient, McpPromptClient {
+export interface McpManagedConnection<Connection extends McpManagedConnectionHandle = McpManagedConnectionHandle> extends McpToolClient, McpResourceClient, McpPromptClient, McpTaskClient {
   connect(): Promise<Connection>;
   reconnect(): Promise<Connection>;
   close(): Promise<void>;
@@ -273,7 +294,11 @@ function createMcpClientAdapter(client: Client): McpClient {
     unsubscribeResource: (params, options) => client.unsubscribeResource(params, toSdkRequestOptions(options)),
     listPrompts: (params, options) => client.listPrompts(params, toSdkRequestOptions(options)) as Promise<{ prompts: McpPrompt[]; nextCursor?: string }>,
     getPrompt: (params, options) => client.getPrompt(params, toSdkRequestOptions(options)) as Promise<McpPromptResult>,
-    complete: (params, options) => client.complete(params, toSdkRequestOptions(options))
+    complete: (params, options) => client.complete(params, toSdkRequestOptions(options)),
+    listTasks: (params, options) => client.experimental.tasks.listTasks(params?.cursor, toSdkRequestOptions(options)) as Promise<McpTaskPage>,
+    getTask: (params, options) => client.experimental.tasks.getTask(params.taskId, toSdkRequestOptions(options)) as Promise<McpTask>,
+    getTaskResult: (params, options) => client.experimental.tasks.getTaskResult(params.taskId, undefined, toSdkRequestOptions(options)),
+    cancelTask: (params, options) => client.experimental.tasks.cancelTask(params.taskId, toSdkRequestOptions(options)) as Promise<McpTask>
   };
 }
 
@@ -557,6 +582,22 @@ class ManagedMcpConnection<Connection extends McpManagedConnectionHandle> implem
     return this.withReconnect(() => client.complete!(params, options), 'MCP prompt completion failed');
   }
 
+  async listTasks(params?: { cursor?: string }, options?: McpRequestOptions): Promise<McpTaskPage> {
+    return this.withReconnect(() => this.taskClient().listTasks(params, options), 'MCP listTasks failed');
+  }
+
+  async getTask(params: { taskId: string }, options?: McpRequestOptions): Promise<McpTask> {
+    return this.withReconnect(() => this.taskClient().getTask(params, options), `MCP task "${params.taskId}" failed`);
+  }
+
+  async getTaskResult(params: { taskId: string }, options?: McpRequestOptions): Promise<unknown> {
+    return this.withReconnect(() => this.taskClient().getTaskResult(params, options), `MCP task result "${params.taskId}" failed`);
+  }
+
+  async cancelTask(params: { taskId: string }, options?: McpRequestOptions): Promise<McpTask> {
+    return this.withReconnect(() => this.taskClient().cancelTask(params, options), `MCP task cancellation "${params.taskId}" failed`);
+  }
+
   getConnection(): Connection | undefined {
     return this.connection;
   }
@@ -602,6 +643,14 @@ class ManagedMcpConnection<Connection extends McpManagedConnectionHandle> implem
     const client = this.requireConnection().client as unknown as McpPromptClient;
     if (typeof client.listPrompts !== 'function' || typeof client.getPrompt !== 'function') {
       throw new Error('MCP prompts are not supported by this connection');
+    }
+    return client;
+  }
+
+  private taskClient(): McpTaskClient {
+    const client = this.requireConnection().client as unknown as McpTaskClient;
+    if (typeof client.listTasks !== 'function' || typeof client.getTask !== 'function' || typeof client.getTaskResult !== 'function' || typeof client.cancelTask !== 'function') {
+      throw new Error('MCP tasks are not supported by this connection');
     }
     return client;
   }

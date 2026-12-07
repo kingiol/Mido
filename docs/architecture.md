@@ -191,7 +191,7 @@ Clients can pass `metadata.enabledSkills` as a preference. The server still sele
 
 Managed browser MCP connections live in `@mido-agent/mcp-core`. Server-side MCP connections use the Rust `mido-mcp` crate and register mapped tools with `mido-server`.
 
-MCP Resources and Prompts remain explicit client APIs. TypeScript Node and Rust desktop/server hosts support stdio transport. Browser clients use Streamable HTTP, and the Swift package uses Streamable HTTP unless its host supplies a process bridge. Elicitation is routed to an application callback. Progress, timeout, and cancellation are request-scoped.
+MCP Resources and Prompts remain explicit client APIs. TypeScript Node and Rust desktop/server hosts support stdio transport. Browser clients use Streamable HTTP, and the Swift package uses Streamable HTTP unless its host supplies a process bridge. Elicitation is routed to an application callback. Progress, timeout, cancellation, subscriptions, completions, and task polling are request-scoped capabilities negotiated during MCP initialization.
 
 ## Transport contract
 

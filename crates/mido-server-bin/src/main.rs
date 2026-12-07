@@ -77,6 +77,13 @@ async fn main() {
             .map(|value| parse_mcp_args(&value))
             .unwrap_or_default();
         let cwd = env::var("MIDO_SERVER_MCP_CWD").ok();
+        match validate_stdio_mcp_config(&command, &args, cwd.as_deref()) {
+            Ok(()) => {}
+            Err(error) => {
+                eprintln!("MIDO_SERVER_MCP_COMMAND rejected: {error}");
+                return;
+            }
+        }
         match StdioMcpClient::with_options(
             command,
             args,
@@ -119,6 +126,37 @@ fn parse_mcp_args(value: &str) -> Vec<String> {
         .unwrap_or_else(|_| value.split_whitespace().map(str::to_owned).collect())
 }
 
+fn validate_stdio_mcp_config(
+    command: &str,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<(), String> {
+    if command.trim().is_empty() {
+        return Err("command must not be empty".into());
+    }
+    if args.len() > 64 {
+        return Err("at most 64 command arguments are allowed".into());
+    }
+    if let Some(cwd) = cwd {
+        if !std::path::Path::new(cwd).is_dir() {
+            return Err(format!("cwd is not a directory: {cwd}"));
+        }
+    }
+    if let Ok(allowed) = env::var("MIDO_SERVER_MCP_ALLOWED_COMMANDS") {
+        let allowed = allowed
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>();
+        if !allowed.is_empty() && !allowed.iter().any(|item| *item == command) {
+            return Err(format!(
+                "command is not in MIDO_SERVER_MCP_ALLOWED_COMMANDS: {command}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn weather_tool() -> RegisteredTool {
     let handler: ToolHandler = Arc::new(|args: JsonObject, _context| {
         Box::pin(async move {
@@ -157,5 +195,17 @@ fn weather_tool() -> RegisteredTool {
             ),
         },
         handler: Some(handler),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_stdio_mcp_config;
+
+    #[test]
+    fn rejects_empty_stdio_command_and_excessive_arguments() {
+        assert!(validate_stdio_mcp_config("", &[], None).is_err());
+        let args = (0..65).map(|index| index.to_string()).collect::<Vec<_>>();
+        assert!(validate_stdio_mcp_config("node", &args, None).is_err());
     }
 }

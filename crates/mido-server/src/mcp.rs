@@ -1,5 +1,7 @@
 use crate::{RegisteredTool, ToolHandler};
-use mido_mcp::{list_all_tools, ManagedMcpClient, McpError, McpToolClient};
+use mido_mcp::{
+    list_all_tools, ManagedMcpClient, McpError, McpPromptResult, McpResourceContents, McpToolClient,
+};
 use mido_protocol::{normalize_tool_definition, JsonObject, ToolDefinition, ToolExecutionPolicy};
 use std::sync::Arc;
 
@@ -31,6 +33,21 @@ pub async fn create_mcp_server_tools(
             }
         })
         .collect())
+}
+
+pub async fn read_mcp_resource(
+    client: &dyn McpToolClient,
+    uri: &str,
+) -> Result<Vec<McpResourceContents>, McpError> {
+    client.read_resource(uri).await
+}
+
+pub async fn get_mcp_prompt(
+    client: &dyn McpToolClient,
+    name: &str,
+    arguments: Option<JsonObject>,
+) -> Result<McpPromptResult, McpError> {
+    client.get_prompt(name, arguments).await
 }
 
 #[derive(Clone, Debug)]

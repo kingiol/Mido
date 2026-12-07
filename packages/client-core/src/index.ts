@@ -1465,6 +1465,10 @@ export type {
   McpResourceTemplate,
   McpStdioClientConnection,
   McpStdioClientOptions,
+  McpTask,
+  McpTaskClient,
+  McpTaskPage,
+  McpTaskStatus,
   McpToolClient,
   RegisterManagedMcpHttpClientToolsResult,
   RegisterManagedMcpStdioClientToolsResult

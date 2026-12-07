@@ -5,6 +5,7 @@ import {
   createManagedMcpConnection,
   type McpElicitationHandler,
   type McpManagedConnectionStatus,
+  type McpTaskClient,
   type McpTool,
   type McpToolClient
 } from '@mido-agent/mcp-core';
@@ -64,6 +65,39 @@ describe('mcp-core managed connection', () => {
     } finally {
       await connection.close();
     }
+  });
+
+  it('exposes managed task lifecycle methods', async () => {
+    const taskClient: McpToolClient & McpTaskClient = {
+      async listTools() {
+        return { tools: [] };
+      },
+      async callTool() {
+        return {};
+      },
+      async listTasks() {
+        return { tasks: [{ taskId: 'task-1', status: 'working' }] };
+      },
+      async getTask() {
+        return { taskId: 'task-1', status: 'completed' };
+      },
+      async getTaskResult() {
+        return { output: 'done' };
+      },
+      async cancelTask() {
+        return { taskId: 'task-1', status: 'cancelled' };
+      }
+    };
+    const manager = createManagedMcpConnection({
+      url: 'https://mcp.example.test/mcp',
+      connect: async () => ({ client: taskClient, close: async () => {}, terminateSession: async () => {} })
+    });
+
+    await manager.connect();
+    expect((await manager.listTasks()).tasks[0]?.status).toBe('working');
+    expect((await manager.getTask({ taskId: 'task-1' })).status).toBe('completed');
+    expect(await manager.getTaskResult({ taskId: 'task-1' })).toEqual({ output: 'done' });
+    expect((await manager.cancelTask({ taskId: 'task-1' })).status).toBe('cancelled');
   });
 
   it('reconnects once when a tool call fails on a stale connection', async () => {
