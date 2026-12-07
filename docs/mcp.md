@@ -35,3 +35,5 @@ MCP requests accept request-scoped options.
 - Swift uses structured task cancellation, an optional request timeout, and an `onProgress` callback.
 
 Cancellation is scoped to the current MCP request. Tool, resource, and prompt operations do not inherit cancellation state from unrelated runs unless the application passes the signal or token explicitly.
+
+Rust stdio uses a concurrent pending-request router. Responses are matched by JSON-RPC request ID, notifications are dispatched separately, and child exit rejects all pending requests. Transport metrics expose sent request count, received notification count, the last request ID, and child-exit diagnostics.

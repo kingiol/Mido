@@ -39,6 +39,7 @@ import {
   type McpTaskStatus,
   type McpResourceClient,
   type McpPromptClient,
+  type McpNotification,
   type McpElicitationHandler,
   type McpClient
 } from '@mido-agent/mcp-core';
@@ -55,6 +56,7 @@ export type {
   McpPrompt,
   McpPromptArgument,
   McpPromptClient,
+  McpNotification,
   McpPromptMessage,
   McpPromptResult,
   McpTask,

@@ -4,7 +4,7 @@ use mido_protocol::{JsonObject, JsonSchema, JsonValue, ToolDefinition, ToolExecu
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -166,6 +166,15 @@ pub struct McpNotification {
     pub params: Option<Value>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpTransportMetrics {
+    pub sent_requests: u64,
+    pub received_notifications: u64,
+    pub last_request_id: Option<u64>,
+    pub child_exit: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum McpTaskStatus {
@@ -299,6 +308,8 @@ pub struct McpConnectionStatus {
     pub last_error: Option<String>,
     #[serde(default)]
     pub capabilities: Option<McpServerCapabilities>,
+    #[serde(default)]
+    pub metrics: McpTransportMetrics,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -425,6 +436,7 @@ struct ConnectionState {
     session_id: Option<String>,
     request_id: u64,
     capabilities: Option<McpServerCapabilities>,
+    metrics: McpTransportMetrics,
 }
 
 impl StreamableHttpClient {
@@ -456,6 +468,10 @@ impl StreamableHttpClient {
 
     pub async fn capabilities(&self) -> Option<McpServerCapabilities> {
         self.state.lock().await.capabilities.clone()
+    }
+
+    pub async fn metrics(&self) -> McpTransportMetrics {
+        self.state.lock().await.metrics.clone()
     }
 
     async fn ensure_capability(&self, capability: &str) -> Result<(), McpError> {
@@ -513,8 +529,11 @@ impl StreamableHttpClient {
         let id = {
             let mut state = self.state.lock().await;
             state.request_id += 1;
+            state.metrics.sent_requests += 1;
+            state.metrics.last_request_id = Some(state.request_id);
             state.request_id
         };
+        let params = add_progress_token(params, id, options.on_progress.is_some());
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
@@ -730,6 +749,7 @@ impl ManagedMcpClient {
                 url,
                 last_error: None,
                 capabilities: None,
+                metrics: McpTransportMetrics::default(),
             })),
         }
     }
@@ -741,6 +761,7 @@ impl ManagedMcpClient {
                 let mut status = self.status.lock().await;
                 status.state = McpConnectionState::Ready;
                 status.capabilities = self.inner.capabilities().await;
+                status.metrics = self.inner.metrics().await;
                 Ok(())
             }
             Err(error) => {
@@ -1213,11 +1234,15 @@ pub struct StdioMcpClient {
     client_version: String,
     child: Arc<Mutex<Option<Child>>>,
     stdin: Arc<Mutex<ChildStdin>>,
-    stdout: Arc<Mutex<BufReader<ChildStdout>>>,
     request_id: Arc<Mutex<u64>>,
-    request_lock: Arc<Mutex<()>>,
+    pending: Arc<Mutex<HashMap<u64, PendingStdioRequest>>>,
     initialized: Arc<Mutex<bool>>,
-    elicitation_handler: Option<McpElicitationHandler>,
+    metrics: Arc<Mutex<McpTransportMetrics>>,
+}
+
+struct PendingStdioRequest {
+    sender: oneshot::Sender<Result<Value, McpError>>,
+    on_progress: Option<Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
 }
 
 impl StdioMcpClient {
@@ -1227,7 +1252,17 @@ impl StdioMcpClient {
         client_name: impl Into<String>,
         client_version: impl Into<String>,
     ) -> Result<Self, McpError> {
-        Self::with_options(command, args, client_name, client_version, None, None, None).await
+        Self::with_options(
+            command,
+            args,
+            client_name,
+            client_version,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
     }
 
     pub async fn with_options(
@@ -1238,6 +1273,7 @@ impl StdioMcpClient {
         env: Option<BTreeMap<String, String>>,
         cwd: Option<String>,
         elicitation_handler: Option<McpElicitationHandler>,
+        notification_handler: Option<McpNotificationHandler>,
     ) -> Result<Self, McpError> {
         let command = command.into();
         let mut process = Command::new(&command);
@@ -1272,16 +1308,26 @@ impl StdioMcpClient {
                 }
             });
         }
+        let stdin = Arc::new(Mutex::new(stdin));
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let metrics = Arc::new(Mutex::new(McpTransportMetrics::default()));
+        tokio::spawn(run_stdio_reader(
+            BufReader::new(stdout),
+            Arc::clone(&pending),
+            Arc::clone(&stdin),
+            Arc::clone(&metrics),
+            elicitation_handler.clone(),
+            notification_handler.clone(),
+        ));
         Ok(Self {
             client_name: client_name.into(),
             client_version: client_version.into(),
             child: Arc::new(Mutex::new(Some(child))),
-            stdin: Arc::new(Mutex::new(stdin)),
-            stdout: Arc::new(Mutex::new(BufReader::new(stdout))),
+            stdin,
             request_id: Arc::new(Mutex::new(0)),
-            request_lock: Arc::new(Mutex::new(())),
+            pending,
             initialized: Arc::new(Mutex::new(false)),
-            elicitation_handler,
+            metrics,
         })
     }
 
@@ -1312,24 +1358,17 @@ impl StdioMcpClient {
         }
     }
 
+    pub async fn metrics(&self) -> McpTransportMetrics {
+        self.metrics.lock().await.clone()
+    }
+
     async fn send_notification(&self, method: &str, params: Value) -> Result<(), McpError> {
         self.send_line(json!({"jsonrpc":"2.0","method":method,"params":params}))
             .await
     }
 
     async fn send_line(&self, value: Value) -> Result<(), McpError> {
-        let mut stdin = self.stdin.lock().await;
-        let mut line =
-            serde_json::to_vec(&value).map_err(|error| McpError::Protocol(error.to_string()))?;
-        line.push(b'\n');
-        stdin
-            .write_all(&line)
-            .await
-            .map_err(|error| McpError::Request(error.to_string()))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|error| McpError::Request(error.to_string()))
+        send_stdio_line(&self.stdin, value).await
     }
 
     async fn request(
@@ -1338,87 +1377,51 @@ impl StdioMcpClient {
         params: Value,
         options: McpRequestOptions,
     ) -> Result<Value, McpError> {
-        let _request_guard = self.request_lock.lock().await;
         let id = {
             let mut next = self.request_id.lock().await;
             *next += 1;
+            let mut metrics = self.metrics.lock().await;
+            metrics.sent_requests += 1;
+            metrics.last_request_id = Some(*next);
             *next
         };
+        let (sender, receiver) = oneshot::channel();
+        self.pending.lock().await.insert(
+            id,
+            PendingStdioRequest {
+                sender,
+                on_progress: options.on_progress.clone(),
+            },
+        );
+        let params = add_progress_token(params, id, options.on_progress.is_some());
         self.send_line(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-            .await?;
-        let read = async {
-            let mut line = String::new();
-            loop {
-                line.clear();
-                let count = self
-                    .stdout
-                    .lock()
-                    .await
-                    .read_line(&mut line)
-                    .await
-                    .map_err(|error| McpError::Request(error.to_string()))?;
-                if count == 0 {
-                    return Err(McpError::Request("MCP stdio server exited".into()));
-                }
-                let message: Value = serde_json::from_str(line.trim())
-                    .map_err(|error| McpError::Protocol(error.to_string()))?;
-                if message.get("method") == Some(&Value::String("notifications/progress".into())) {
-                    if let Some(callback) = options.on_progress.as_ref() {
-                        if let Some(params) = message.get("params") {
-                            if let Ok(progress) =
-                                serde_json::from_value::<McpProgressNotification>(params.clone())
-                            {
-                                callback(progress);
-                            }
-                        }
-                    }
-                    continue;
-                }
-                if message.get("method") == Some(&Value::String("elicitation/create".into())) {
-                    self.respond_to_elicitation(&message).await?;
-                    continue;
-                }
-                if message.get("id") == Some(&json!(id)) {
-                    if let Some(error) = message.get("error") {
-                        return Err(parse_jsonrpc_error(error));
-                    }
-                    return Ok(message.get("result").cloned().unwrap_or(Value::Null));
-                }
-            }
-        };
+            .await
+            .map_err(|error| {
+                let _ = self.pending.try_lock().map(|mut pending| {
+                    pending.remove(&id);
+                });
+                error
+            })?;
         let result = if let Some(cancellation) = options.cancellation {
             tokio::select! {
                 _ = cancellation.cancelled() => {
                     let _ = self.send_notification("notifications/cancelled", json!({"requestId":id,"reason":"cancelled"})).await;
+                    self.pending.lock().await.remove(&id);
                     Err(McpError::Cancelled)
                 }
-                result = read => result,
+                result = receiver => result.map_err(|_| McpError::Request("MCP stdio server exited".into()))?,
             }
         } else if let Some(timeout) = options.timeout {
-            tokio::time::timeout(timeout, read)
+            tokio::time::timeout(timeout, receiver)
                 .await
                 .map_err(|_| McpError::Request("MCP request timed out".into()))?
+                .map_err(|_| McpError::Request("MCP stdio server exited".into()))?
         } else {
-            read.await
+            receiver
+                .await
+                .map_err(|_| McpError::Request("MCP stdio server exited".into()))?
         };
         result
-    }
-
-    async fn respond_to_elicitation(&self, message: &Value) -> Result<(), McpError> {
-        let id = message.get("id").cloned().unwrap_or(Value::Null);
-        let request = message.get("params").cloned().unwrap_or_else(|| json!({}));
-        let request = serde_json::from_value::<McpElicitationRequest>(request)
-            .map_err(|error| McpError::Protocol(error.to_string()))?;
-        let result = if let Some(handler) = &self.elicitation_handler {
-            handler(request).await?
-        } else {
-            McpElicitationResult {
-                action: "decline".into(),
-                content: None,
-            }
-        };
-        self.send_line(json!({"jsonrpc":"2.0","id":id,"result":result}))
-            .await
     }
 }
 
@@ -1623,6 +1626,157 @@ impl McpToolClient for StdioMcpClient {
     }
 }
 
+async fn run_stdio_reader(
+    mut reader: BufReader<ChildStdout>,
+    pending: Arc<Mutex<HashMap<u64, PendingStdioRequest>>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    metrics: Arc<Mutex<McpTransportMetrics>>,
+    elicitation_handler: Option<McpElicitationHandler>,
+    notification_handler: Option<McpNotificationHandler>,
+) {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let count = match reader.read_line(&mut line).await {
+            Ok(count) => count,
+            Err(error) => {
+                metrics.lock().await.child_exit = Some(error.to_string());
+                fail_pending_stdio_requests(&pending, McpError::Request(error.to_string())).await;
+                return;
+            }
+        };
+        if count == 0 {
+            metrics.lock().await.child_exit = Some("MCP stdio server exited".into());
+            fail_pending_stdio_requests(
+                &pending,
+                McpError::Request("MCP stdio server exited".into()),
+            )
+            .await;
+            return;
+        }
+        let message: Value = match serde_json::from_str(line.trim()) {
+            Ok(message) => message,
+            Err(error) => {
+                fail_pending_stdio_requests(&pending, McpError::Protocol(error.to_string())).await;
+                return;
+            }
+        };
+        if message.get("method") == Some(&Value::String("notifications/progress".into())) {
+            let token = message
+                .get("params")
+                .and_then(|params| params.get("progressToken"))
+                .and_then(Value::as_u64);
+            if let Some(token) = token {
+                if let Some(pending_request) = pending.lock().await.get(&token) {
+                    if let Some(callback) = &pending_request.on_progress {
+                        if let Some(params) = message.get("params") {
+                            if let Ok(progress) =
+                                serde_json::from_value::<McpProgressNotification>(params.clone())
+                            {
+                                callback(progress);
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if message.get("method") == Some(&Value::String("elicitation/create".into())) {
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            let request = message.get("params").cloned().unwrap_or_else(|| json!({}));
+            let request = match serde_json::from_value::<McpElicitationRequest>(request) {
+                Ok(request) => request,
+                Err(error) => {
+                    let _ = send_stdio_line(&stdin, json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":error.to_string()}})).await;
+                    continue;
+                }
+            };
+            let result = if let Some(handler) = &elicitation_handler {
+                handler(request).await.unwrap_or(McpElicitationResult {
+                    action: "cancel".into(),
+                    content: None,
+                })
+            } else {
+                McpElicitationResult {
+                    action: "decline".into(),
+                    content: None,
+                }
+            };
+            let _ = send_stdio_line(&stdin, json!({"jsonrpc":"2.0","id":id,"result":result})).await;
+            continue;
+        }
+        if let Some(method) = message.get("method").and_then(Value::as_str) {
+            metrics.lock().await.received_notifications += 1;
+            if let Some(handler) = &notification_handler {
+                handler(McpNotification {
+                    method: method.to_owned(),
+                    params: message.get("params").cloned(),
+                });
+            }
+            continue;
+        }
+        let Some(id) = message.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(pending_request) = pending.lock().await.remove(&id) else {
+            continue;
+        };
+        let result = if let Some(error) = message.get("error") {
+            Err(parse_jsonrpc_error(error))
+        } else {
+            Ok(message.get("result").cloned().unwrap_or(Value::Null))
+        };
+        let _ = pending_request.sender.send(result);
+    }
+}
+
+async fn send_stdio_line(stdin: &Arc<Mutex<ChildStdin>>, value: Value) -> Result<(), McpError> {
+    let mut stdin = stdin.lock().await;
+    let mut line =
+        serde_json::to_vec(&value).map_err(|error| McpError::Protocol(error.to_string()))?;
+    line.push(b'\n');
+    stdin
+        .write_all(&line)
+        .await
+        .map_err(|error| McpError::Request(error.to_string()))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|error| McpError::Request(error.to_string()))
+}
+
+async fn fail_pending_stdio_requests(
+    pending: &Arc<Mutex<HashMap<u64, PendingStdioRequest>>>,
+    error: McpError,
+) {
+    let requests = pending
+        .lock()
+        .await
+        .drain()
+        .map(|(_, request)| request)
+        .collect::<Vec<_>>();
+    for request in requests {
+        let _ = request.sender.send(Err(match &error {
+            McpError::Request(message) => McpError::Request(message.clone()),
+            McpError::Protocol(message) => McpError::Protocol(message.clone()),
+            McpError::JsonRpc {
+                code,
+                message,
+                data,
+            } => McpError::JsonRpc {
+                code: *code,
+                message: message.clone(),
+                data: data.clone(),
+            },
+            McpError::Unsupported(message) => McpError::Unsupported(message.clone()),
+            McpError::CapabilityUnavailable(message) => {
+                McpError::CapabilityUnavailable(message.clone())
+            }
+            McpError::Cancelled => McpError::Cancelled,
+        }));
+    }
+}
+
 pub async fn list_all_tools(client: &dyn McpToolClient) -> Result<Vec<McpTool>, McpError> {
     let mut cursor = None;
     let mut tools = Vec::new();
@@ -1774,6 +1928,22 @@ fn parse_mcp_line(line: &str) -> Option<Value> {
         .map(str::trim)
         .unwrap_or(line.trim());
     serde_json::from_str(payload).ok()
+}
+
+fn add_progress_token(mut params: Value, request_id: u64, enabled: bool) -> Value {
+    if !enabled {
+        return params;
+    }
+    if let Value::Object(object) = &mut params {
+        let meta = object
+            .entry("_meta")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Value::Object(meta) = meta {
+            meta.entry("progressToken")
+                .or_insert_with(|| Value::Number(request_id.into()));
+        }
+    }
+    params
 }
 
 fn parse_jsonrpc_error(error: &Value) -> McpError {

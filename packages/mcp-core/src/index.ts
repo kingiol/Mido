@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport, type StreamableHTTPClientTransportOptions } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema, NotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import type {
   ClientCapabilities,
   ElicitRequest,
@@ -22,6 +22,7 @@ export interface McpHttpClientOptions {
   transport?: StreamableHTTPClientTransportOptions;
   capabilities?: ClientCapabilities;
   elicitationHandler?: McpElicitationHandler;
+  notificationHandler?: (notification: McpNotification) => void | Promise<void>;
 }
 
 export interface McpStdioClientOptions {
@@ -34,6 +35,7 @@ export interface McpStdioClientOptions {
   clientVersion?: string;
   capabilities?: ClientCapabilities;
   elicitationHandler?: McpElicitationHandler;
+  notificationHandler?: (notification: McpNotification) => void | Promise<void>;
 }
 
 export interface McpRequestOptions {
@@ -44,6 +46,11 @@ export interface McpRequestOptions {
 }
 
 export type McpElicitationHandler = (request: ElicitRequest['params']) => Promise<ElicitResult>;
+
+export interface McpNotification {
+  method: string;
+  params?: Record<string, unknown>;
+}
 
 export interface McpResource {
   uri: string;
@@ -307,6 +314,7 @@ function createMcpSdkClient(options: {
   clientVersion?: string;
   capabilities?: ClientCapabilities;
   elicitationHandler?: McpElicitationHandler;
+  notificationHandler?: (notification: McpNotification) => void | Promise<void>;
 }): Client {
   const client = new Client(
     {
@@ -320,6 +328,12 @@ function createMcpSdkClient(options: {
 
   if (options.elicitationHandler) {
     client.setRequestHandler(ElicitRequestSchema, request => options.elicitationHandler!(request.params));
+  }
+  if (options.notificationHandler) {
+    client.setNotificationHandler(NotificationSchema, notification => options.notificationHandler!({
+      method: notification.method,
+      params: notification.params as Record<string, unknown> | undefined
+    }));
   }
 
   return client;

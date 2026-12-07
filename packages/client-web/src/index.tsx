@@ -54,6 +54,7 @@ export type {
   McpPromptClient,
   McpPromptMessage,
   McpPromptResult,
+  McpNotification,
   McpRequestOptions,
   McpResource,
   McpResourceClient,
