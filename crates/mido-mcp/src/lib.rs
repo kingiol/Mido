@@ -4,9 +4,15 @@ use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +28,149 @@ pub struct McpToolPage {
     pub tools: Vec<McpTool>,
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResource {
+    pub uri: String,
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub annotations: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResourceTemplate {
+    pub uri_template: String,
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub annotations: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResourceContents {
+    pub uri: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub blob: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpResourcePage {
+    pub resources: Vec<McpResource>,
+    #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpResourceTemplatePage {
+    #[serde(rename = "resourceTemplates")]
+    pub resource_templates: Vec<McpResourceTemplate>,
+    #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpPromptArgument {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub required: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpPrompt {
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub arguments: Option<Vec<McpPromptArgument>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpPromptPage {
+    pub prompts: Vec<McpPrompt>,
+    #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpPromptMessage {
+    pub role: String,
+    pub content: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpPromptResult {
+    #[serde(default)]
+    pub description: Option<String>,
+    pub messages: Vec<McpPromptMessage>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpElicitationRequest {
+    pub message: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub requested_schema: Option<Value>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub elicitation_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpElicitationResult {
+    pub action: String,
+    #[serde(default)]
+    pub content: Option<JsonObject>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct McpProgressNotification {
+    pub progress: f64,
+    #[serde(default)]
+    pub total: Option<f64>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+pub type McpElicitationHandler = Arc<
+    dyn Fn(
+            McpElicitationRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<McpElicitationResult, McpError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone, Default)]
+pub struct McpRequestOptions {
+    pub cancellation: Option<CancellationToken>,
+    pub timeout: Option<Duration>,
+    pub on_progress: Option<Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -58,6 +207,10 @@ pub enum McpError {
     Request(String),
     #[error("MCP protocol error: {0}")]
     Protocol(String),
+    #[error("MCP capability is unsupported: {0}")]
+    Unsupported(String),
+    #[error("MCP request cancelled")]
+    Cancelled,
 }
 
 #[async_trait]
@@ -68,6 +221,42 @@ pub trait McpToolClient: Send + Sync {
         name: &str,
         arguments: Option<JsonObject>,
     ) -> Result<JsonValue, McpError>;
+
+    async fn call_tool_with_options(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        _options: McpRequestOptions,
+    ) -> Result<JsonValue, McpError> {
+        self.call_tool(name, arguments).await
+    }
+
+    async fn list_resources(&self, _cursor: Option<&str>) -> Result<McpResourcePage, McpError> {
+        Err(McpError::Unsupported("resources".into()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _cursor: Option<&str>,
+    ) -> Result<McpResourceTemplatePage, McpError> {
+        Err(McpError::Unsupported("resource templates".into()))
+    }
+
+    async fn read_resource(&self, _uri: &str) -> Result<Vec<McpResourceContents>, McpError> {
+        Err(McpError::Unsupported("resource read".into()))
+    }
+
+    async fn list_prompts(&self, _cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
+        Err(McpError::Unsupported("prompts".into()))
+    }
+
+    async fn get_prompt(
+        &self,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+    ) -> Result<McpPromptResult, McpError> {
+        Err(McpError::Unsupported("prompt get".into()))
+    }
 }
 
 #[derive(Clone)]
@@ -129,6 +318,16 @@ impl StreamableHttpClient {
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
+        self.request_with_options(method, params, McpRequestOptions::default())
+            .await
+    }
+
+    async fn request_with_options(
+        &self,
+        method: &str,
+        params: Value,
+        options: McpRequestOptions,
+    ) -> Result<Value, McpError> {
         let id = {
             let mut state = self.state.lock().await;
             state.request_id += 1;
@@ -147,14 +346,27 @@ impl StreamableHttpClient {
                     .map_err(|error| McpError::Request(error.to_string()))?,
             );
         }
-        let response = self
+        let request = self
             .client
             .post(&self.url)
             .headers(headers)
             .json(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .send()
-            .await
-            .map_err(|error| McpError::Request(error.to_string()))?;
+            .send();
+        let response = if let Some(cancellation) = options.cancellation.clone() {
+            tokio::select! {
+                _ = cancellation.cancelled() => return Err(McpError::Cancelled),
+                response = request => response.map_err(|error| McpError::Request(error.to_string()))?,
+            }
+        } else if let Some(timeout) = options.timeout {
+            tokio::time::timeout(timeout, request)
+                .await
+                .map_err(|_| McpError::Request("MCP request timed out".into()))?
+                .map_err(|error| McpError::Request(error.to_string()))?
+        } else {
+            request
+                .await
+                .map_err(|error| McpError::Request(error.to_string()))?
+        };
         let session_id = response
             .headers()
             .get("mcp-session-id")
@@ -167,7 +379,7 @@ impl StreamableHttpClient {
         if let Some(session_id) = session_id {
             self.state.lock().await.session_id = Some(session_id);
         }
-        let value = parse_mcp_body(&body)?;
+        let value = parse_mcp_body_with_progress(&body, options.on_progress.as_ref())?;
         if let Some(error) = value.get("error") {
             return Err(McpError::Protocol(error.to_string()));
         }
@@ -314,6 +526,76 @@ impl McpToolClient for ManagedMcpClient {
             }
         }
     }
+
+    async fn call_tool_with_options(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        options: McpRequestOptions,
+    ) -> Result<JsonValue, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        match self
+            .inner
+            .call_tool_with_options(name, arguments.clone(), options.clone())
+            .await
+        {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                if matches!(error, McpError::Cancelled) {
+                    return Err(error);
+                }
+                self.reconnect().await?;
+                self.inner
+                    .call_tool_with_options(name, arguments, options)
+                    .await
+                    .map_err(|_| error)
+            }
+        }
+    }
+
+    async fn list_resources(&self, cursor: Option<&str>) -> Result<McpResourcePage, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.list_resources(cursor).await
+    }
+
+    async fn list_resource_templates(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<McpResourceTemplatePage, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.list_resource_templates(cursor).await
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<Vec<McpResourceContents>, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.read_resource(uri).await
+    }
+
+    async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.list_prompts(cursor).await
+    }
+
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<McpPromptResult, McpError> {
+        if self.status().await.state != McpConnectionState::Ready {
+            self.connect().await?;
+        }
+        self.inner.get_prompt(name, arguments).await
+    }
 }
 
 fn fingerprint(tool: &McpTool) -> String {
@@ -351,6 +633,434 @@ impl McpToolClient for StreamableHttpClient {
         )
         .await
     }
+
+    async fn call_tool_with_options(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        options: McpRequestOptions,
+    ) -> Result<JsonValue, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        self.request_with_options(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments.unwrap_or_default() }),
+            options,
+        )
+        .await
+    }
+
+    async fn list_resources(&self, cursor: Option<&str>) -> Result<McpResourcePage, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        let result = self
+            .request(
+                "resources/list",
+                cursor
+                    .map(|cursor| json!({"cursor": cursor}))
+                    .unwrap_or_else(|| json!({})),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<McpResourceTemplatePage, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        let result = self
+            .request(
+                "resources/templates/list",
+                cursor
+                    .map(|cursor| json!({"cursor": cursor}))
+                    .unwrap_or_else(|| json!({})),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<Vec<McpResourceContents>, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        let result = self
+            .request("resources/read", json!({ "uri": uri }))
+            .await?;
+        result
+            .get("contents")
+            .cloned()
+            .ok_or_else(|| McpError::Protocol("resources/read result missing contents".into()))
+            .and_then(|contents| {
+                serde_json::from_value(contents)
+                    .map_err(|error| McpError::Protocol(error.to_string()))
+            })
+    }
+
+    async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        let result = self
+            .request(
+                "prompts/list",
+                cursor
+                    .map(|cursor| json!({"cursor": cursor}))
+                    .unwrap_or_else(|| json!({})),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<McpPromptResult, McpError> {
+        if !self.state.lock().await.initialized {
+            self.connect().await?;
+        }
+        let result = self
+            .request(
+                "prompts/get",
+                json!({ "name": name, "arguments": arguments.unwrap_or_default() }),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+}
+
+pub struct StdioMcpClient {
+    client_name: String,
+    client_version: String,
+    child: Arc<Mutex<Option<Child>>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    stdout: Arc<Mutex<BufReader<ChildStdout>>>,
+    request_id: Arc<Mutex<u64>>,
+    request_lock: Arc<Mutex<()>>,
+    initialized: Arc<Mutex<bool>>,
+    elicitation_handler: Option<McpElicitationHandler>,
+}
+
+impl StdioMcpClient {
+    pub async fn new(
+        command: impl Into<String>,
+        args: Vec<String>,
+        client_name: impl Into<String>,
+        client_version: impl Into<String>,
+    ) -> Result<Self, McpError> {
+        Self::with_options(command, args, client_name, client_version, None, None, None).await
+    }
+
+    pub async fn with_options(
+        command: impl Into<String>,
+        args: Vec<String>,
+        client_name: impl Into<String>,
+        client_version: impl Into<String>,
+        env: Option<BTreeMap<String, String>>,
+        cwd: Option<String>,
+        elicitation_handler: Option<McpElicitationHandler>,
+    ) -> Result<Self, McpError> {
+        let command = command.into();
+        let mut process = Command::new(&command);
+        process
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if let Some(envs) = &env {
+            process.envs(envs);
+        }
+        if let Some(directory) = &cwd {
+            process.current_dir(directory);
+        }
+        let mut child = process
+            .spawn()
+            .map_err(|error| McpError::Request(error.to_string()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| McpError::Request("stdio child stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| McpError::Request("stdio child stdout unavailable".into()))?;
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    line.clear();
+                }
+            });
+        }
+        Ok(Self {
+            client_name: client_name.into(),
+            client_version: client_version.into(),
+            child: Arc::new(Mutex::new(Some(child))),
+            stdin: Arc::new(Mutex::new(stdin)),
+            stdout: Arc::new(Mutex::new(BufReader::new(stdout))),
+            request_id: Arc::new(Mutex::new(0)),
+            request_lock: Arc::new(Mutex::new(())),
+            initialized: Arc::new(Mutex::new(false)),
+            elicitation_handler,
+        })
+    }
+
+    pub async fn connect(&self) -> Result<(), McpError> {
+        if *self.initialized.lock().await {
+            return Ok(());
+        }
+        self.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"elicitation": {"form": {}}},
+                "clientInfo": {"name": self.client_name, "version": self.client_version}
+            }),
+            McpRequestOptions::default(),
+        )
+        .await?;
+        *self.initialized.lock().await = true;
+        self.send_notification("notifications/initialized", json!({}))
+            .await
+    }
+
+    pub async fn close(&self) {
+        *self.initialized.lock().await = false;
+        if let Some(mut child) = self.child.lock().await.take() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+    }
+
+    async fn send_notification(&self, method: &str, params: Value) -> Result<(), McpError> {
+        self.send_line(json!({"jsonrpc":"2.0","method":method,"params":params}))
+            .await
+    }
+
+    async fn send_line(&self, value: Value) -> Result<(), McpError> {
+        let mut stdin = self.stdin.lock().await;
+        let mut line =
+            serde_json::to_vec(&value).map_err(|error| McpError::Protocol(error.to_string()))?;
+        line.push(b'\n');
+        stdin
+            .write_all(&line)
+            .await
+            .map_err(|error| McpError::Request(error.to_string()))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|error| McpError::Request(error.to_string()))
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        options: McpRequestOptions,
+    ) -> Result<Value, McpError> {
+        let _request_guard = self.request_lock.lock().await;
+        let id = {
+            let mut next = self.request_id.lock().await;
+            *next += 1;
+            *next
+        };
+        self.send_line(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
+        let read = async {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let count = self
+                    .stdout
+                    .lock()
+                    .await
+                    .read_line(&mut line)
+                    .await
+                    .map_err(|error| McpError::Request(error.to_string()))?;
+                if count == 0 {
+                    return Err(McpError::Request("MCP stdio server exited".into()));
+                }
+                let message: Value = serde_json::from_str(line.trim())
+                    .map_err(|error| McpError::Protocol(error.to_string()))?;
+                if message.get("method") == Some(&Value::String("notifications/progress".into())) {
+                    if let Some(callback) = options.on_progress.as_ref() {
+                        if let Some(params) = message.get("params") {
+                            if let Ok(progress) =
+                                serde_json::from_value::<McpProgressNotification>(params.clone())
+                            {
+                                callback(progress);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if message.get("method") == Some(&Value::String("elicitation/create".into())) {
+                    self.respond_to_elicitation(&message).await?;
+                    continue;
+                }
+                if message.get("id") == Some(&json!(id)) {
+                    if let Some(error) = message.get("error") {
+                        return Err(McpError::Protocol(error.to_string()));
+                    }
+                    return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                }
+            }
+        };
+        let result = if let Some(cancellation) = options.cancellation {
+            tokio::select! {
+                _ = cancellation.cancelled() => {
+                    let _ = self.send_notification("notifications/cancelled", json!({"requestId":id,"reason":"cancelled"})).await;
+                    Err(McpError::Cancelled)
+                }
+                result = read => result,
+            }
+        } else if let Some(timeout) = options.timeout {
+            tokio::time::timeout(timeout, read)
+                .await
+                .map_err(|_| McpError::Request("MCP request timed out".into()))?
+        } else {
+            read.await
+        };
+        result
+    }
+
+    async fn respond_to_elicitation(&self, message: &Value) -> Result<(), McpError> {
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let request = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let request = serde_json::from_value::<McpElicitationRequest>(request)
+            .map_err(|error| McpError::Protocol(error.to_string()))?;
+        let result = if let Some(handler) = &self.elicitation_handler {
+            handler(request).await?
+        } else {
+            McpElicitationResult {
+                action: "decline".into(),
+                content: None,
+            }
+        };
+        self.send_line(json!({"jsonrpc":"2.0","id":id,"result":result}))
+            .await
+    }
+}
+
+#[async_trait]
+impl McpToolClient for StdioMcpClient {
+    async fn list_tools(&self, cursor: Option<&str>) -> Result<McpToolPage, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "tools/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<JsonValue, McpError> {
+        self.call_tool_with_options(name, arguments, McpRequestOptions::default())
+            .await
+    }
+
+    async fn call_tool_with_options(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        options: McpRequestOptions,
+    ) -> Result<JsonValue, McpError> {
+        self.connect().await?;
+        self.request(
+            "tools/call",
+            json!({"name":name,"arguments":arguments.unwrap_or_default()}),
+            options,
+        )
+        .await
+    }
+
+    async fn list_resources(&self, cursor: Option<&str>) -> Result<McpResourcePage, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "resources/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<McpResourceTemplatePage, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "resources/templates/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<Vec<McpResourceContents>, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "resources/read",
+                json!({"uri":uri}),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result.get("contents").cloned().unwrap_or_default())
+            .map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn list_prompts(&self, cursor: Option<&str>) -> Result<McpPromptPage, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "prompts/list",
+                cursor
+                    .map(|value| json!({"cursor": value}))
+                    .unwrap_or_else(|| json!({})),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
+
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<McpPromptResult, McpError> {
+        self.connect().await?;
+        let result = self
+            .request(
+                "prompts/get",
+                json!({"name":name,"arguments":arguments.unwrap_or_default()}),
+                McpRequestOptions::default(),
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|error| McpError::Protocol(error.to_string()))
+    }
 }
 
 pub async fn list_all_tools(client: &dyn McpToolClient) -> Result<Vec<McpTool>, McpError> {
@@ -362,6 +1072,47 @@ pub async fn list_all_tools(client: &dyn McpToolClient) -> Result<Vec<McpTool>, 
         cursor = page.next_cursor;
         if cursor.is_none() {
             return Ok(tools);
+        }
+    }
+}
+
+pub async fn list_all_resources(client: &dyn McpToolClient) -> Result<Vec<McpResource>, McpError> {
+    let mut cursor = None;
+    let mut resources = Vec::new();
+    loop {
+        let page = client.list_resources(cursor.as_deref()).await?;
+        resources.extend(page.resources);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(resources);
+        }
+    }
+}
+
+pub async fn list_all_resource_templates(
+    client: &dyn McpToolClient,
+) -> Result<Vec<McpResourceTemplate>, McpError> {
+    let mut cursor = None;
+    let mut templates = Vec::new();
+    loop {
+        let page = client.list_resource_templates(cursor.as_deref()).await?;
+        templates.extend(page.resource_templates);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(templates);
+        }
+    }
+}
+
+pub async fn list_all_prompts(client: &dyn McpToolClient) -> Result<Vec<McpPrompt>, McpError> {
+    let mut cursor = None;
+    let mut prompts = Vec::new();
+    loop {
+        let page = client.list_prompts(cursor.as_deref()).await?;
+        prompts.extend(page.prompts);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(prompts);
         }
     }
 }
@@ -409,6 +1160,40 @@ fn parse_mcp_body(body: &str) -> Result<Value, McpError> {
     ))
 }
 
+fn parse_mcp_body_with_progress(
+    body: &str,
+    on_progress: Option<&Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
+) -> Result<Value, McpError> {
+    let mut last = None;
+    for line in body.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(data.trim()) else {
+            continue;
+        };
+        if value.get("method") == Some(&Value::String("notifications/progress".into())) {
+            if let Some(params) = value.get("params") {
+                if let Ok(progress) =
+                    serde_json::from_value::<McpProgressNotification>(params.clone())
+                {
+                    if let Some(callback) = on_progress {
+                        callback(progress);
+                    }
+                }
+            }
+        } else {
+            last = Some(value);
+        }
+    }
+
+    if let Some(value) = last {
+        return Ok(value);
+    }
+
+    parse_mcp_body(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,5 +1225,22 @@ mod tests {
         );
         assert_eq!(definition.name, "remote_lookup");
         assert_eq!(definition.execution_policy, ToolExecutionPolicy::Server);
+    }
+
+    #[test]
+    fn dispatches_progress_notifications_from_sse_payloads() {
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = Arc::clone(&updates);
+        let callback: Arc<dyn Fn(McpProgressNotification) + Send + Sync> =
+            Arc::new(move |update| {
+                observed.lock().expect("updates").push(update.progress);
+            });
+        let body = concat!(
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":0.25}}\n",
+            "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n"
+        );
+        let value = parse_mcp_body_with_progress(body, Some(&callback)).expect("payload");
+        assert_eq!(value["result"]["ok"], json!(true));
+        assert_eq!(updates.lock().expect("updates").clone(), vec![0.25]);
     }
 }

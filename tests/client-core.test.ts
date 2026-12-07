@@ -1,4 +1,4 @@
-import { createAgentClient, createAgentSkillManager, createManagedMcpConnection, createMcpClientTools, refreshMcpClientTools } from '@mido-agent/client-core';
+import { createAgentClient, createAgentSkillManager, createManagedMcpConnection, createMcpClientTools, HttpAgentInvoker, refreshMcpClientTools } from '@mido-agent/client-core';
 import type { AgentTransport, ClientSkillStore, McpToolClient } from '@mido-agent/client-core';
 import type { CoreEvent, RunResumeRequest, RunStartRequest } from '@mido-agent/protocol-core';
 
@@ -1064,6 +1064,182 @@ describe('client-core', () => {
       type: 'text',
       text: 'Recovered'
     });
+  });
+
+  it('delegates a remote agent run and resumes an allowlisted client tool', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const invoker = new HttpAgentInvoker({
+      runUrl: 'https://agent.example.com/run',
+      resumeUrl: 'https://agent.example.com/resume',
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        requests.push({ url, body });
+        const isResume = url.endsWith('/resume');
+        const events = isResume
+          ? [
+              createEvent('TEXT_DELTA', { runId: 'delegated-run-1', delta: 'delegated ok', textId: 'text-1' } as never),
+              createEvent('RUN_FINISHED', { runId: 'delegated-run-1', finishReason: 'completed' } as never)
+            ]
+          : [
+              createEvent('TOOL_CALL_END', {
+                runId: 'delegated-run-1',
+                toolCallId: 'tool-1',
+                toolId: 'client:lookup',
+                toolName: 'lookup',
+                modelName: 'client__lookup',
+                toolRuntime: 'client',
+                executionPolicy: 'client_auto',
+                args: { query: 'status' }
+              } as never),
+              createEvent('RUN_FINISHED', {
+                runId: 'delegated-run-1',
+                finishReason: 'awaiting_client_tool',
+                pendingToolCallId: 'tool-1'
+              } as never)
+            ];
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')));
+              controller.close();
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } }
+        );
+      }
+    });
+    const client = createAgentClient({
+      transport: {
+        async startRun() {
+          return streamOf([]);
+        },
+        async resume() {
+          return streamOf([]);
+        }
+      }
+    });
+    client.registerClientTool({
+      name: 'lookup',
+      description: 'Local lookup',
+      executionPolicy: 'client_auto',
+      inputSchema: { type: 'object' },
+      resultSchema: { type: 'object', required: ['value'] },
+      execute: async args => ({ value: args.query })
+    });
+    const remoteTool = client.registerRemoteAgentTool({
+      invoker,
+      toolAllowlist: ['client:lookup']
+    });
+
+    const result = await client.executeClientTool({
+      runId: 'parent-run',
+      messageId: 'message-1',
+      toolCallId: 'remote-call',
+      toolId: remoteTool.toolId,
+      toolName: remoteTool.name,
+      modelName: remoteTool.modelName,
+      toolRuntime: 'client',
+      executionPolicy: 'client_auto',
+      args: { task: 'Check status' },
+      createdAt: new Date().toISOString()
+    });
+
+    expect(result).toMatchObject({ status: 'completed', output: 'delegated ok', toolCallCount: 1 });
+    expect(requests).toHaveLength(2);
+    expect((requests[0]?.body.clientTools as Array<{ name: string }>).map(tool => tool.name)).toEqual(['lookup']);
+    expect((requests[1]?.body.toolResult as { output: unknown }).output).toEqual({ value: 'status' });
+  });
+
+  it('retries a failed delegated resume once and cancels timed out runs', async () => {
+    let resumeAttempts = 0;
+    const invoker = new HttpAgentInvoker({
+      runUrl: 'https://agent.example.com/run',
+      resumeUrl: 'https://agent.example.com/resume',
+      cancelUrl: 'https://agent.example.com/cancel',
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/run')) {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode([
+                  `data: ${JSON.stringify(createEvent('TOOL_CALL_END', {
+                    toolCallId: 'delegated-tool',
+                    toolId: 'client:lookup',
+                    toolName: 'lookup',
+                    modelName: 'client__lookup',
+                    toolRuntime: 'client',
+                    executionPolicy: 'client_auto',
+                    args: {}
+                  } as never))}\n\n`,
+                  `data: ${JSON.stringify(createEvent('RUN_FINISHED', {
+                    finishReason: 'awaiting_client_tool'
+                  }))}\n\n`
+                ].join('')));
+                controller.close();
+              }
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } }
+          );
+        }
+        if (url.endsWith('/cancel')) {
+          return new Response('{}', { status: 200 });
+        }
+        resumeAttempts += 1;
+        if (resumeAttempts === 1) {
+          throw new Error('resume transport unavailable');
+        }
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode([
+                `data: ${JSON.stringify(createEvent('TEXT_DELTA', { textId: 'text-1', delta: 'retried' }))}\n\n`,
+                `data: ${JSON.stringify(createEvent('RUN_FINISHED', { finishReason: 'completed' }))}\n\n`
+              ].join('')));
+              controller.close();
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } }
+        );
+      }
+    });
+
+    await expect(invoker.invoke({
+      task: 'retry resume',
+      toolBridge: {
+        getToolDefinitions: () => [{
+          toolId: 'client:lookup',
+          name: 'lookup',
+          modelName: 'client__lookup',
+          description: 'lookup',
+          inputSchema: { type: 'object' },
+          resultSchema: { type: 'object' },
+          executionPolicy: 'client_auto'
+        }],
+        executeTool: async () => ({ ok: true })
+      }
+    })).resolves.toMatchObject({
+      status: 'completed'
+    });
+    expect(resumeAttempts).toBe(2);
+
+    const timeoutInvoker = new HttpAgentInvoker({
+      runUrl: 'https://agent.example.com/run',
+      resumeUrl: 'https://agent.example.com/resume',
+      cancelUrl: 'https://agent.example.com/cancel',
+      fetch: async (input, init) => {
+        if (String(input).endsWith('/cancel')) {
+          return new Response('{}', { status: 200 });
+        }
+        await new Promise<void>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+        });
+        throw new Error('unreachable');
+      }
+    });
+
+    await expect(timeoutInvoker.invoke({ task: 'timeout', timeoutMs: 1 })).rejects.toThrow();
   });
 });
 

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 axum = "0.8"
 mido-http = { path = "../mido-http" }
+mido-mcp = { path = "../mido-mcp" }
 mido-protocol = { path = "../mido-protocol" }
 mido-skills = { path = "../mido-skills" }
 mido-server = { path = "../mido-server" }

@@ -14,6 +14,7 @@ Mido 当前采用 Rust server core 加 TypeScript/browser compatibility layers �
 - 服务端拥有 agent loop、model adapter、checkpoint、thread/event store、
   policy、tracing 和 orchestration。
 - 客户端拥有本地工具、设备上下文、UI 审批、凭据和 native transport。
+- PC host 可以把同一个协议连接到 loopback 的本地 Rust server 或远程 Rust server。
 - MCP、Agent Skills、provider adapters 和 toolkit tools 都接入同一套协议，
   不变成彼此割裂的新 runtime。
 
@@ -29,11 +30,14 @@ Mido 当前采用 Rust server core 加 TypeScript/browser compatibility layers �
 | Trace and run inspector data | 首版完成 | SDK trace 数据已存在；可复用 inspector UI 仍是后续工作。 |
 | Tool risk policy | 首版完成 | Opt-in policy 已存在；standard permission events 仍待补齐。 |
 | Provider capability checks | 首版完成 | Adapter capabilities 和 preflight checks 已存在。 |
-| Managed MCP lifecycle | 首版完成 | Managed connection helpers 和 refresh diffs 已存在。 |
+| Managed MCP lifecycle | 首版完成 | Managed connection helpers、refresh diffs、stdio transport、Resources、Prompts、elicitation、progress 和 cancellation 已存在。 |
 | Agent Skills | 首版完成 | 已支持 progressive loading 和 sandboxed script tool。 |
 | Toolkit tools | 首版完成 | Rust 提供 workspace、retrieval、memory 和 command primitives，浏览器 adapter 位于 `packages/client-web`。 |
 | Evaluator and run artifacts | 首版完成 | 已有 Rust `mido-evaluator`、协议 trace metrics 和本地 fixture。 |
 | User Memory System | 首版完成 | 已有 `UserMemoryStore` 接口、`InMemoryUserMemoryStore` 文本检索、去重、system prompt 注入，以及自主写入候选提取和策略裁决。 |
+| Local/remote endpoint selection | 首版完成 | Web client 支持 local/remote endpoint 切换，本地模式使用 loopback Rust server。 |
+| Delegated remote agent tool | 首版完成 | Client-side `HttpAgentInvoker` 支持 allowlisted client tools、child resume、retry、timeout 和 cancel。 |
+| Swift client MCP adapter | 首版完成 | Swift package 提供 managed Streamable HTTP MCP client、tool mapping、Resources、Prompts、elicitation callback、progress/cancellation 和 reconnect。 |
 
 ## 优先级
 
@@ -98,7 +102,7 @@ Mido 当前采用 Rust server core 加 TypeScript/browser compatibility layers �
 
 ## 非目标
 
-- 不把完整 agent loop 移到 web、iOS、desktop 或其他客户端。
+- 不把完整 agent loop 移到 web、iOS 或 native UI 进程。PC local mode 使用 loopback Rust server 进程承载 agent loop。
 - 不把 MCP 做成主要 app transport。
 - 不把 OpenAI-compatible、Anthropic-compatible、routers、cloud gateways 和
   local runtimes 视为能力完全相同。

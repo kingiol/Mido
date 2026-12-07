@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { createAgentClient, type AgentTransport } from '@mido-agent/client-core';
 import {
   createBrowserAutomationTools,
+  createAgentEndpointTransport,
   createBrowserSseTransport,
   usePendingInteractiveTools
 } from '@mido-agent/client-web';
@@ -108,6 +109,30 @@ describe('client-web', () => {
 
     const events = await collect(await transport.startRun({ messages: [] }));
     expect(events.map(event => event.type)).toEqual(['RUN_STARTED', 'RUN_FINISHED']);
+  });
+
+  it('uses the selected local or remote endpoint with the same transport contract', async () => {
+    const requests: string[] = [];
+    const transport = createAgentEndpointTransport({
+      endpoint: { id: 'local', kind: 'local', baseUrl: 'http://127.0.0.1:3030' },
+      fetch: async (input) => {
+        requests.push(String(input));
+        return new Response(
+          toReadableStream(`data: ${JSON.stringify(createEvent('RUN_FINISHED', { finishReason: 'completed' }))}\n\n`),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } }
+        );
+      }
+    });
+
+    await collect(await transport.startRun({ messages: [] }));
+    transport.setEndpoint({ id: 'remote', kind: 'remote', baseUrl: 'https://agent.example.com/' });
+    await collect(await transport.startRun({ messages: [] }));
+
+    expect(requests).toEqual([
+      'http://127.0.0.1:3030/api/run',
+      'https://agent.example.com/api/run'
+    ]);
+    expect(transport.getEndpoint().kind).toBe('remote');
   });
 
   it('keeps browser automation tools in the browser package', async () => {

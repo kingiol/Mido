@@ -27,6 +27,10 @@ This document defines the v1 contract for non-TypeScript clients.
 - State machine: `idle -> running -> awaiting_client_tool -> running -> finished`
 - Tool registry: keep the same `name/inputSchema/resultSchema/executionPolicy` contract as the server
 - Client-side MCP: register MCP tools as `client_auto`, advertise their definitions in `clientTools`, and execute `callTool` locally when the server streams the tool call.
+- MCP Resources and Prompts remain explicit APIs. They are read or expanded by the app when constructing run context.
+- MCP elicitation is handled by an app callback. Progress, timeout, and cancellation are request-scoped.
+- Node/Rust desktop hosts can use stdio MCP. Browser clients use Streamable HTTP. iOS uses HTTP unless the host supplies a process bridge.
+- Local and remote server endpoints use the same `SSE down + POST up` transport contract. Native hosts can select the endpoint before starting a run.
 
 ## iOS Swift Package
 

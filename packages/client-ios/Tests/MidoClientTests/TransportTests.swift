@@ -2,6 +2,19 @@ import XCTest
 @testable import MidoClient
 
 final class TransportTests: XCTestCase {
+  func testAgentEndpointBuildsTheSharedHTTPContract() throws {
+    let endpoint = AgentEndpoint(
+      id: "local",
+      kind: .local,
+      baseURL: URL(string: "http://127.0.0.1:3030")!
+    )
+    let transport = URLSessionSSETransport(endpoint: endpoint)
+
+    XCTAssertEqual(transport.runURL.absoluteString, "http://127.0.0.1:3030/api/run")
+    XCTAssertEqual(transport.resumeURL.absoluteString, "http://127.0.0.1:3030/api/resume")
+    XCTAssertEqual(transport.cancelURL?.absoluteString, "http://127.0.0.1:3030/api/cancel")
+  }
+
   func testSSEDecoderParsesMultiLineDataEvents() throws {
     var decoder = SSEEventDecoder()
     let first = try decoder.append("""

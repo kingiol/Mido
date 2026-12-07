@@ -1,13 +1,19 @@
 import {
   connectMcpHttpClient,
+  connectMcpStdioClient,
   createManagedMcpConnection,
   createManagedMcpHttpConnection,
+  createManagedMcpStdioConnection,
+  listAllMcpPrompts,
+  listAllMcpResourceTemplates,
+  listAllMcpResources,
   listAllMcpTools,
   mapMcpToolBase,
   toJsonValue,
   McpConnectionUnavailableError,
   type McpHttpClientConnection,
   type McpHttpClientOptions,
+  type McpManagedStdioClientOptions,
   type McpManagedConnection,
   type McpManagedConnectionState,
   type McpManagedConnectionStatus,
@@ -16,13 +22,46 @@ import {
   type McpToolRefreshResult,
   type McpTool,
   type McpToolClient,
-  type McpToolMappingOptions
+  type McpToolMappingOptions,
+  type McpStdioClientConnection,
+  type McpStdioClientOptions,
+  type McpRequestOptions,
+  type McpResource,
+  type McpResourceContents,
+  type McpResourceTemplate,
+  type McpPrompt,
+  type McpPromptArgument,
+  type McpPromptMessage,
+  type McpPromptResult,
+  type McpResourceClient,
+  type McpPromptClient,
+  type McpElicitationHandler,
+  type McpClient
 } from '@mido-agent/mcp-core';
 import type { JsonObject } from '@mido-agent/protocol-core';
 
 import type { AgentClient, ClientToolExecutionContext, NormalizedRegisteredClientTool, RegisteredClientTool } from './index.js';
 
-export type { McpHttpClientConnection, McpHttpClientOptions, McpToolClient };
+export type {
+  McpClient,
+  McpElicitationHandler,
+  McpHttpClientConnection,
+  McpHttpClientOptions,
+  McpManagedStdioClientOptions,
+  McpPrompt,
+  McpPromptArgument,
+  McpPromptClient,
+  McpPromptMessage,
+  McpPromptResult,
+  McpRequestOptions,
+  McpResource,
+  McpResourceClient,
+  McpResourceContents,
+  McpResourceTemplate,
+  McpStdioClientConnection,
+  McpStdioClientOptions,
+  McpToolClient
+};
 export type {
   McpManagedConnection,
   McpManagedConnectionState,
@@ -42,6 +81,16 @@ export interface RegisterManagedMcpHttpClientToolsResult {
   tools: NormalizedRegisteredClientTool[];
 }
 
+export interface CreateManagedMcpStdioClientToolsResult {
+  connection: McpManagedConnection;
+  tools: RegisteredClientTool[];
+}
+
+export interface RegisterManagedMcpStdioClientToolsResult {
+  connection: McpManagedConnection;
+  tools: NormalizedRegisteredClientTool[];
+}
+
 export interface McpClientToolRefreshResult {
   tools: RegisteredClientTool[];
   added: NormalizedRegisteredClientTool[];
@@ -51,7 +100,17 @@ export interface McpClientToolRefreshResult {
   raw: McpToolRefreshResult;
 }
 
-export { connectMcpHttpClient, createManagedMcpConnection, createManagedMcpHttpConnection, McpConnectionUnavailableError };
+export {
+  connectMcpHttpClient,
+  connectMcpStdioClient,
+  createManagedMcpConnection,
+  createManagedMcpHttpConnection,
+  createManagedMcpStdioConnection,
+  listAllMcpPrompts,
+  listAllMcpResourceTemplates,
+  listAllMcpResources,
+  McpConnectionUnavailableError
+};
 
 export async function createMcpClientTools(client: McpToolClient, options: McpClientToolMappingOptions = {}): Promise<RegisteredClientTool[]> {
   const tools = await listMcpToolsForMapping(client);
@@ -72,6 +131,34 @@ export async function createManagedMcpHttpClientTools(
     connection,
     tools
   };
+}
+
+export async function createManagedMcpStdioClientTools(
+  options: McpManagedStdioClientOptions & McpClientToolMappingOptions
+): Promise<CreateManagedMcpStdioClientToolsResult> {
+  const connection = createManagedMcpStdioConnection({
+    ...options,
+    clientName: options.clientName ?? 'mido-client-core'
+  });
+  await connection.connect();
+  const tools = await createMcpClientTools(connection, options);
+
+  return { connection, tools };
+}
+
+export async function registerManagedMcpStdioClientTools(
+  agentClient: Pick<AgentClient, 'registerClientTool'>,
+  options: McpManagedStdioClientOptions & McpClientToolMappingOptions
+): Promise<RegisterManagedMcpStdioClientToolsResult> {
+  const connection = createManagedMcpStdioConnection({
+    ...options,
+    clientName: options.clientName ?? 'mido-client-core'
+  });
+  await connection.connect();
+  const definitions = await createMcpClientTools(connection, options);
+  const tools = definitions.map(definition => agentClient.registerClientTool(definition));
+
+  return { connection, tools };
 }
 
 export async function registerManagedMcpHttpClientTools(

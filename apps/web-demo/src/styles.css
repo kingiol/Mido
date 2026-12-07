@@ -83,6 +83,28 @@ button {
   margin-bottom: 18px;
 }
 
+.endpoint-controls {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+
+.endpoint-controls label {
+  color: #5a6475;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.endpoint-controls select {
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid rgba(23, 32, 51, 0.12);
+  border-radius: 10px;
+  background: #fff;
+  color: #172033;
+}
+
 .panel-header h2,
 .tool-summary h3 {
   margin: 0;

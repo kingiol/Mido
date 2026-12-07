@@ -120,6 +120,7 @@ npm publishing requires the repository `NPM_TOKEN` secret unless npm trusted pub
 
 - The agent loop runs in the Rust server workspace.
 - The browser and native clients consume `CoreEvent` streams and execute local tools.
+- PC hosts can select a local loopback endpoint or a remote server endpoint without changing the client protocol.
 - `client_auto` tools resume automatically. `client_interactive` tools wait for user approval.
 - Server-side MCP, skills, memory, toolkit primitives, policies, and provider adapters are Rust capabilities.
 - Browser MCP and browser automation remain JavaScript capabilities because they run inside the browser runtime.
@@ -211,7 +212,7 @@ swift test --package-path packages/client-ios
 
 Skill scripts remain disabled unless an explicit Rust sandbox integration is configured. See [Agent Skills](./docs/agent-skills.md) for the resource and sandbox contract.
 
-MCP Streamable HTTP connections are wrapped with the managed connection helpers in the web demo. `createManagedMcpHttpConnection` exposes `getStatus`, `subscribe`, `healthCheck`, `reconnect`, `close`, and `refreshTools`. Tool calls retry once after a stale connection failure, and refresh helpers return added, updated, removed, and unchanged tool definitions so applications can update registration without duplicating tools.
+MCP connections are wrapped with managed helpers in the web and native clients. Streamable HTTP remains the browser transport. Node hosts can use `connectMcpStdioClient` or `createManagedMcpStdioConnection` for local MCP processes. Resources, resource templates, Prompts, prompt completion, elicitation callbacks, progress callbacks, request timeouts, and cancellation are explicit APIs. They are not automatically converted into Mido tools. See [MCP capabilities](./docs/mcp.md) for the runtime matrix.
 
 ## Provider adapters
 
@@ -257,7 +258,14 @@ DEEPSEEK_API_KEY=your_key
 DEEPSEEK_MODEL=deepseek-v4-flash
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 VITE_TENCENT_MAP_MCP_KEY=your_tencent_map_key
+VITE_MIDO_REMOTE_BASE_URL=https://agent.example.com
+VITE_MIDO_DELEGATE_AGENT_BASE_URL=https://agent.example.com
+VITE_MIDO_DELEGATE_TOOL_ALLOWLIST=client:getLocation
 ```
+
+The web demo exposes an Agent endpoint selector. `pnpm demo:local` binds the Rust server to `127.0.0.1` for a local PC loop. Set `VITE_MIDO_REMOTE_BASE_URL` to enable the remote endpoint. Set `VITE_MIDO_DELEGATE_AGENT_BASE_URL` to register the `remote_agent` client tool. Its allowlist controls which local `client_auto` tools or MCP tools can be forwarded to the delegated run.
+
+The Rust server accepts `MIDO_BIND_HOST` for loopback binding and `MIDO_SERVER_MCP_URL` for startup registration of server-side MCP tools.
 
 The demo server reads env files in both locations:
 

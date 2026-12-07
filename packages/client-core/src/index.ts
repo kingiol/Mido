@@ -32,6 +32,51 @@ export interface AgentTransportRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface AgentToolBridge {
+  getToolDefinitions(): ClientToolDefinition[];
+  executeTool(toolCall: ToolCallEnvelope, signal?: AbortSignal): Promise<JsonValue>;
+}
+
+export interface AgentInvocationRequest {
+  task: string;
+  clientTools?: ClientToolDefinition[];
+  toolBridge?: AgentToolBridge;
+  metadata?: JsonObject;
+  state?: JsonObject;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  toolAllowlist?: string[];
+}
+
+export interface AgentInvocationResult {
+  runId: string;
+  status: 'completed';
+  output: string;
+  events: CoreEvent[];
+  toolCallCount: number;
+}
+
+export interface AgentInvoker {
+  invoke(request: AgentInvocationRequest): Promise<AgentInvocationResult>;
+}
+
+export interface HttpAgentInvokerOptions {
+  runUrl: string;
+  resumeUrl: string;
+  cancelUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  headers?: HeadersInit;
+  retryResumeOnce?: boolean;
+}
+
+export interface RemoteAgentToolOptions {
+  invoker: AgentInvoker;
+  name?: string;
+  description?: string;
+  toolAllowlist?: string[];
+  timeoutMs?: number;
+}
+
 export interface ClientToolExecutionContext {
   runId: string;
   sharedState: JsonObject;
@@ -133,6 +178,9 @@ export interface AgentClient {
   cancelRun(reason?: string): Promise<void>;
   retryLastRun(options?: RetryRunOptions): Promise<void>;
   clearConversation(options?: ClearConversationOptions): void;
+  getClientToolDefinitions(options?: { allowlist?: string[]; excludeToolIds?: string[] }): ClientToolDefinition[];
+  executeClientTool(toolCall: ToolCallEnvelope, signal?: AbortSignal): Promise<JsonValue>;
+  registerRemoteAgentTool(options: RemoteAgentToolOptions): NormalizedRegisteredClientTool;
   subscribe(listener: AgentClientListener): () => void;
   getSnapshot(): AgentClientSnapshot;
 }
@@ -166,6 +214,186 @@ export function createAgentClient(options: CreateAgentClientOptions): AgentClien
 
 export function createAgentSkillManager(options: CreateAgentSkillManagerOptions): AgentSkillManager {
   return new AgentSkillManagerRuntime(options.store);
+}
+
+export class HttpAgentInvoker implements AgentInvoker {
+  private readonly fetchImpl: typeof globalThis.fetch;
+
+  constructor(private readonly options: HttpAgentInvokerOptions) {
+    this.fetchImpl = options.fetch ?? globalThis.fetch;
+    if (!this.fetchImpl) {
+      throw new Error('A fetch implementation is required to create an HTTP agent invoker');
+    }
+  }
+
+  async invoke(request: AgentInvocationRequest): Promise<AgentInvocationResult> {
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(request.signal?.reason);
+    request.signal?.addEventListener('abort', abortFromCaller, { once: true });
+    const timeout = request.timeoutMs && request.timeoutMs > 0
+      ? setTimeout(() => controller.abort(new Error(`Delegated agent timed out after ${request.timeoutMs}ms`)), request.timeoutMs)
+      : undefined;
+    const runId = createId('delegated-run');
+    const allowlist = new Set(request.toolAllowlist ?? []);
+    const clientTools = (request.clientTools ?? request.toolBridge?.getToolDefinitions() ?? [])
+      .filter(tool => tool.executionPolicy === 'client_auto')
+      .filter(tool => allowlist.size === 0 || allowlist.has(tool.toolId ?? tool.name));
+    const messages: AgentMessage[] = [{
+      id: createId('message'),
+      role: 'user',
+      content: [{ type: 'text', text: request.task }],
+      createdAt: nowIso()
+    }];
+    let nextRequest: RunStartRequest | RunResumeRequest = {
+      runId,
+      messages,
+      clientTools: clientTools.length > 0 ? clientTools : undefined,
+      state: request.state,
+      metadata: request.metadata
+    };
+    let mode: 'start' | 'resume' = 'start';
+    const events: CoreEvent[] = [];
+
+    try {
+      while (true) {
+        const stream = await this.requestEvents(nextRequest, mode, controller.signal, mode === 'resume' && this.options.retryResumeOnce !== false);
+        const pendingTool = { value: undefined as ToolCallEnvelope | undefined };
+        for await (const event of stream) {
+          events.push(event);
+          if (event.type === 'TOOL_CALL_END' && event.executionPolicy === 'client_auto') {
+            pendingTool.value = {
+              runId: event.runId,
+              messageId: event.messageId,
+              toolCallId: event.toolCallId,
+              toolId: event.toolId,
+              toolName: event.toolName,
+              modelName: event.modelName,
+              toolRuntime: event.toolRuntime,
+              executionPolicy: event.executionPolicy,
+              timeoutMs: event.timeoutMs,
+              args: event.args,
+              createdAt: event.timestamp
+            };
+          }
+          if (event.type === 'RUN_ERROR') {
+            throw new Error(`${event.error.code}: ${event.error.message}`);
+          }
+          if (event.type !== 'RUN_FINISHED') {
+            continue;
+          }
+          if (event.finishReason === 'cancelled') {
+            throw new Error('Delegated agent run was cancelled');
+          }
+          if (event.finishReason === 'completed') {
+            const textDeltas = events
+              .filter((item): item is Extract<CoreEvent, { type: 'TEXT_DELTA' }> => item.type === 'TEXT_DELTA')
+              .map(item => item.delta)
+              .join('');
+            return {
+              runId,
+              status: 'completed',
+              output: textDeltas || events
+                .filter((item): item is Extract<CoreEvent, { type: 'TEXT_END' }> => item.type === 'TEXT_END')
+                .map(item => item.text)
+                .join(''),
+              events,
+              toolCallCount: events.filter(item => item.type === 'TOOL_CALL_END').length
+            };
+          }
+        }
+
+        if (!pendingTool.value || !request.toolBridge) {
+          throw new Error('Delegated agent requires a client_auto tool bridge to resume');
+        }
+        if (!clientTools.some(tool =>
+          tool.toolId === pendingTool.value?.toolId || tool.name === pendingTool.value?.toolName
+        )) {
+          throw new Error(`Delegated agent requested a tool outside the client allowlist: ${pendingTool.value.toolName}`);
+        }
+
+        const output = await request.toolBridge.executeTool(pendingTool.value, controller.signal);
+        nextRequest = {
+          runId,
+          toolResult: {
+            runId,
+            messageId: pendingTool.value.messageId,
+            toolCallId: pendingTool.value.toolCallId,
+            toolId: pendingTool.value.toolId,
+            toolName: pendingTool.value.toolName,
+            modelName: pendingTool.value.modelName,
+            output,
+            submittedAt: nowIso()
+          }
+        }
+        mode = 'resume';
+      }
+    } catch (error) {
+      if (controller.signal.aborted && this.options.cancelUrl) {
+        await this.cancelRun(runId);
+      }
+      throw error;
+    } finally {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+      request.signal?.removeEventListener('abort', abortFromCaller);
+    }
+  }
+
+  private async cancelRun(runId: string): Promise<void> {
+    if (!this.options.cancelUrl) {
+      return;
+    }
+    try {
+      await this.fetchImpl(this.options.cancelUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...this.options.headers
+        },
+        body: JSON.stringify({ runId, reason: 'Delegated agent cancelled' })
+      });
+    } catch {
+      // Cancellation is best effort after the caller has already aborted.
+    }
+  }
+
+  private async requestEvents(
+    request: RunStartRequest | RunResumeRequest,
+    mode: 'start' | 'resume',
+    signal: AbortSignal | undefined,
+    retry: boolean
+  ): Promise<AsyncIterable<CoreEvent>> {
+    const url = mode === 'start' ? this.options.runUrl : this.options.resumeUrl;
+    try {
+      const response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          ...this.options.headers
+        },
+        signal,
+        body: JSON.stringify(request)
+      });
+      return parseSseResponse(response);
+    } catch (error) {
+      if (!retry || signal?.aborted) {
+        throw error;
+      }
+      const response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          ...this.options.headers
+        },
+        signal,
+        body: JSON.stringify(request)
+      });
+      return parseSseResponse(response);
+    }
+  }
 }
 
 class AgentClientRuntime implements AgentClient {
@@ -418,6 +646,109 @@ class AgentClientRuntime implements AgentClient {
     this.notify();
   }
 
+  getClientToolDefinitions(options: { allowlist?: string[]; excludeToolIds?: string[] } = {}): ClientToolDefinition[] {
+    const allowlist = options.allowlist ? new Set(options.allowlist) : undefined;
+    const excluded = new Set(options.excludeToolIds ?? []);
+    return [...this.tools.values()]
+      .filter(definition => definition.executionPolicy === 'client_auto')
+      .filter(definition => !excluded.has(definition.toolId))
+      .filter(definition => !allowlist || allowlist.has(definition.toolId) || allowlist.has(definition.name))
+      .map(({ execute: _execute, ...definition }) => definition as ClientToolDefinition);
+  }
+
+  async executeClientTool(toolCall: ToolCallEnvelope, signal?: AbortSignal): Promise<JsonValue> {
+    const definition = this.findRegisteredTool(toolCall);
+    if (!definition?.execute) {
+      throw new Error(`No execute handler registered for delegated client tool "${toolCall.toolName}"`);
+    }
+    if (definition.executionPolicy !== 'client_auto') {
+      throw new Error(`Delegated tool "${toolCall.toolName}" must use client_auto execution`);
+    }
+
+    const snapshot: ToolCallSnapshot = {
+      ...toolCall,
+      status: 'pending'
+    };
+    const output = await withTimeout(
+      Promise.resolve(definition.execute(toolCall.args, {
+        runId: toolCall.runId,
+        sharedState: this.snapshot.sharedState,
+        toolCall: snapshot,
+        signal
+      })),
+      getToolTimeoutMs(definition),
+      definition.name,
+      signal
+    );
+    validateSchema(definition.resultSchema, output, `${definition.name} tool result`);
+    return output;
+  }
+
+  registerRemoteAgentTool(options: RemoteAgentToolOptions): NormalizedRegisteredClientTool {
+    const definition = normalizeToolDefinition({
+      name: options.name ?? 'remote_agent',
+      description: options.description ?? 'Delegate a task to a remote Mido agent.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          task: { type: 'string' }
+        },
+        required: ['task']
+      },
+      resultSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          runId: { type: 'string' },
+          output: { type: 'string' },
+          status: { const: 'completed' },
+          toolCallCount: { type: 'number' }
+        },
+        required: ['runId', 'output', 'status', 'toolCallCount']
+      },
+      executionPolicy: 'client_auto',
+      metadata: {
+        agent: {
+          kind: 'remote',
+          toolAllowlist: options.toolAllowlist ?? []
+        }
+      }
+    } as RegisteredClientTool) as NormalizedRegisteredClientTool;
+    const remoteToolId = definition.toolId;
+    return this.registerClientTool({
+      ...definition,
+      execute: async (args, context) => {
+        const task = typeof args.task === 'string' ? args.task.trim() : '';
+        if (!task) {
+          throw new Error('remote_agent requires a non-empty task');
+        }
+        const result = await options.invoker.invoke({
+          task,
+          clientTools: this.getClientToolDefinitions({
+            allowlist: options.toolAllowlist,
+            excludeToolIds: [remoteToolId]
+          }),
+          toolBridge: {
+            getToolDefinitions: () => this.getClientToolDefinitions({
+              allowlist: options.toolAllowlist,
+              excludeToolIds: [remoteToolId]
+            }),
+            executeTool: (toolCall, signal) => this.executeClientTool(toolCall, signal)
+          },
+          signal: context.signal,
+          timeoutMs: options.timeoutMs
+        });
+        return {
+          runId: result.runId,
+          output: result.output,
+          status: result.status,
+          toolCallCount: result.toolCallCount
+        };
+      }
+    });
+  }
+
   subscribe(listener: AgentClientListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -427,6 +758,12 @@ class AgentClientRuntime implements AgentClient {
 
   getSnapshot(): AgentClientSnapshot {
     return this.snapshot;
+  }
+
+  private findRegisteredTool(toolCall: ToolCallEnvelope): NormalizedRegisteredClientTool | undefined {
+    return this.tools.get(toolCall.toolId) ?? [...this.tools.values()].find(definition =>
+      definition.name === toolCall.toolName || definition.modelName === toolCall.modelName
+    );
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -518,7 +855,7 @@ class AgentClientRuntime implements AgentClient {
 
       try {
         this.autoExecutions.add(toolCall.toolCallId);
-        await this.executeClientTool(toolCall);
+        await this.executeRegisteredClientTool(toolCall);
       } catch (error) {
         if (isAbortError(error) || this.snapshot.status === 'cancelled') {
           return;
@@ -548,7 +885,7 @@ class AgentClientRuntime implements AgentClient {
     }
 
     try {
-      await this.executeClientTool(toolCall);
+      await this.executeRegisteredClientTool(toolCall);
     } catch (error) {
       if (isAbortError(error) || this.snapshot.status === 'cancelled') {
         return;
@@ -567,7 +904,7 @@ class AgentClientRuntime implements AgentClient {
     }
   }
 
-  private async executeClientTool(toolCall: ToolCallSnapshot): Promise<void> {
+  private async executeRegisteredClientTool(toolCall: ToolCallSnapshot): Promise<void> {
     const definition = this.tools.get(toolCall.toolId);
     if (!definition?.execute) {
       throw new Error(`No execute handler registered for client tool "${toolCall.toolName}"`);
@@ -1017,6 +1354,50 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
+async function* parseSseResponse(response: Response): AsyncIterable<CoreEvent> {
+  if (!response.ok) {
+    throw new Error(`Agent transport request failed with status ${response.status}`);
+  }
+  if (!response.body) {
+    throw new Error('Agent transport response does not include a body');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() ?? '';
+    for (const chunk of chunks) {
+      const data = parseSseChunk(chunk);
+      if (data) {
+        yield JSON.parse(data) as CoreEvent;
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    const data = parseSseChunk(buffer);
+    if (data) {
+      yield JSON.parse(data) as CoreEvent;
+    }
+  }
+}
+
+function parseSseChunk(chunk: string): string | undefined {
+  const data = chunk
+    .split('\n')
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trim())
+    .join('\n');
+  return data || undefined;
+}
+
 async function withClientSystemPrompts(
   messages: AgentMessage[],
   systemPrompts: Array<ClientSystemPromptProvider | undefined>,
@@ -1059,7 +1440,10 @@ function createTextMessage(role: 'system' | 'user' | 'assistant', text: string, 
 
 export type {
   CreateManagedMcpHttpClientToolsResult,
+  CreateManagedMcpStdioClientToolsResult,
+  McpClient,
   McpClientToolMappingOptions,
+  McpElicitationHandler,
   McpClientToolRefreshResult,
   McpHttpClientConnection,
   McpHttpClientOptions,
@@ -1068,16 +1452,37 @@ export type {
   McpManagedConnectionStatus,
   McpManagedConnectionStatusListener,
   McpManagedHttpClientOptions,
+  McpManagedStdioClientOptions,
+  McpPrompt,
+  McpPromptArgument,
+  McpPromptClient,
+  McpPromptMessage,
+  McpPromptResult,
+  McpRequestOptions,
+  McpResource,
+  McpResourceClient,
+  McpResourceContents,
+  McpResourceTemplate,
+  McpStdioClientConnection,
+  McpStdioClientOptions,
   McpToolClient,
-  RegisterManagedMcpHttpClientToolsResult
+  RegisterManagedMcpHttpClientToolsResult,
+  RegisterManagedMcpStdioClientToolsResult
 } from './mcp.js';
 export {
   connectMcpHttpClient,
+  connectMcpStdioClient,
   createManagedMcpConnection,
   createManagedMcpHttpClientTools,
   createManagedMcpHttpConnection,
+  createManagedMcpStdioConnection,
   createMcpClientTools,
+  createManagedMcpStdioClientTools,
+  listAllMcpPrompts,
+  listAllMcpResourceTemplates,
+  listAllMcpResources,
   McpConnectionUnavailableError,
   refreshMcpClientTools,
-  registerManagedMcpHttpClientTools
+  registerManagedMcpHttpClientTools,
+  registerManagedMcpStdioClientTools
 } from './mcp.js';

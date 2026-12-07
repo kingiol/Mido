@@ -1,4 +1,13 @@
-import { createManagedMcpConnection, type McpManagedConnectionStatus, type McpTool, type McpToolClient } from '@mido-agent/mcp-core';
+import { fileURLToPath } from 'node:url';
+
+import {
+  connectMcpStdioClient,
+  createManagedMcpConnection,
+  type McpElicitationHandler,
+  type McpManagedConnectionStatus,
+  type McpTool,
+  type McpToolClient
+} from '@mido-agent/mcp-core';
 
 function makeTool(name: string, description: string): McpTool {
   return {
@@ -11,6 +20,52 @@ function makeTool(name: string, description: string): McpTool {
 }
 
 describe('mcp-core managed connection', () => {
+  it('supports stdio tools, resources, prompts, elicitation, progress, and cancellation options', async () => {
+    const progress: number[] = [];
+    const elicited: string[] = [];
+    const elicitationHandler: McpElicitationHandler = async request => {
+      elicited.push(request.message);
+      return {
+        action: 'accept',
+        content: { answer: 'approved' }
+      };
+    };
+    const connection = await connectMcpStdioClient({
+      command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mcp-stdio-fixture.mjs', import.meta.url))],
+      elicitationHandler
+    });
+
+    try {
+      const tools = await connection.client.listTools();
+      expect(tools.tools.map(tool => tool.name)).toEqual(['lookup']);
+      const resources = await connection.client.listResources();
+      expect(resources.resources[0]?.uri).toBe('memo://one');
+      const contents = await connection.client.readResource({ uri: 'memo://one' });
+      expect(contents.contents[0]?.text).toBe('hello');
+      const prompts = await connection.client.listPrompts();
+      expect(prompts.prompts[0]?.name).toBe('greet');
+      const prompt = await connection.client.getPrompt({ name: 'greet', arguments: { name: 'Ada' } });
+      expect(prompt.messages[0]?.content).toEqual({ type: 'text', text: 'Hello Ada' });
+      const output = await connection.client.callTool(
+        { name: 'lookup', arguments: { query: 'coffee' } },
+        { onProgress: update => progress.push(update.progress) }
+      );
+      expect(output).toEqual({ content: [{ type: 'text', text: 'approved' }] });
+      expect(progress).toEqual([0.5]);
+      expect(elicited).toEqual(['Confirm lookup']);
+      const controller = new AbortController();
+      const cancelled = connection.client.callTool(
+        { name: 'lookup', arguments: { cancel: true } },
+        { signal: controller.signal }
+      );
+      controller.abort();
+      await expect(cancelled).rejects.toThrow();
+    } finally {
+      await connection.close();
+    }
+  });
+
   it('reconnects once when a tool call fails on a stale connection', async () => {
     const closed: string[] = [];
     const statuses: McpManagedConnectionStatus['state'][] = [];

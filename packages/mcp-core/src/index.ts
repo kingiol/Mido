@@ -1,9 +1,18 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport, type StreamableHTTPClientTransportOptions } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import type {
+  ClientCapabilities,
+  ElicitRequest,
+  ElicitResult,
+  Progress,
+  Tool as McpTool
+} from '@modelcontextprotocol/sdk/types.js';
+import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { RequestOptions as McpSdkRequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { MIDO_SDK_VERSION, nowIso, stableStringify, type JsonObject, type JsonValue, type JSONSchema } from '@mido-agent/protocol-core';
 
-export type { McpTool };
+export type { ClientCapabilities, ElicitRequest, ElicitResult, McpTool, Progress, StdioServerParameters };
 export { MIDO_PROTOCOL_VERSION, MIDO_SDK_VERSION } from '@mido-agent/protocol-core';
 
 export interface McpHttpClientOptions {
@@ -11,19 +20,119 @@ export interface McpHttpClientOptions {
   clientName?: string;
   clientVersion?: string;
   transport?: StreamableHTTPClientTransportOptions;
+  capabilities?: ClientCapabilities;
+  elicitationHandler?: McpElicitationHandler;
 }
 
+export interface McpStdioClientOptions {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  stderr?: StdioServerParameters['stderr'];
+  clientName?: string;
+  clientVersion?: string;
+  capabilities?: ClientCapabilities;
+  elicitationHandler?: McpElicitationHandler;
+}
+
+export interface McpRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  maxTotalTimeoutMs?: number;
+  onProgress?: (progress: Progress) => void;
+}
+
+export type McpElicitationHandler = (request: ElicitRequest['params']) => Promise<ElicitResult>;
+
+export interface McpResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+  annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
+}
+
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
+}
+
+export interface McpResourceContents {
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface McpPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments?: McpPromptArgument[];
+  _meta?: Record<string, unknown>;
+}
+
+export interface McpPromptMessage {
+  role: 'user' | 'assistant';
+  content: unknown;
+}
+
+export interface McpPromptResult {
+  description?: string;
+  messages: McpPromptMessage[];
+}
+
+export interface McpResourceClient {
+  listResources(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resources: McpResource[]; nextCursor?: string }>;
+  listResourceTemplates(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resourceTemplates: McpResourceTemplate[]; nextCursor?: string }>;
+  readResource(params: { uri: string }, options?: McpRequestOptions): Promise<{ contents: McpResourceContents[] }>;
+  subscribeResource?(params: { uri: string }, options?: McpRequestOptions): Promise<unknown>;
+  unsubscribeResource?(params: { uri: string }, options?: McpRequestOptions): Promise<unknown>;
+}
+
+export interface McpPromptClient {
+  listPrompts(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ prompts: McpPrompt[]; nextCursor?: string }>;
+  getPrompt(params: { name: string; arguments?: Record<string, string> }, options?: McpRequestOptions): Promise<McpPromptResult>;
+  complete?(params: { ref: { type: 'ref/prompt'; name: string } | { type: 'ref/resource'; uri: string }; argument: { name: string; value: string } }, options?: McpRequestOptions): Promise<unknown>;
+}
+
+export type McpClient = McpToolClient & McpResourceClient & McpPromptClient;
+
 export interface McpHttpClientConnection {
-  client: Client;
+  client: McpClient;
+  rawClient: Client;
   transport: StreamableHTTPClientTransport;
   url: URL;
   close(): Promise<void>;
   terminateSession(): Promise<void>;
 }
 
+export interface McpStdioClientConnection {
+  client: McpClient;
+  rawClient: Client;
+  transport: { pid: number | null; stderr: unknown; close(): Promise<void> };
+  close(): Promise<void>;
+  terminateSession(): Promise<void>;
+}
+
 export interface McpToolClient {
-  listTools(params?: { cursor?: string }): Promise<{ tools: McpTool[]; nextCursor?: string }>;
-  callTool(params: { name: string; arguments?: JsonObject }): Promise<unknown>;
+  listTools(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ tools: McpTool[]; nextCursor?: string }>;
+  callTool(params: { name: string; arguments?: JsonObject }, options?: McpRequestOptions): Promise<unknown>;
 }
 
 export type McpManagedConnectionState = 'idle' | 'connecting' | 'ready' | 'degraded' | 'reconnecting' | 'closed' | 'failed';
@@ -61,7 +170,7 @@ export interface McpToolRefreshResult {
   unchanged: McpTool[];
 }
 
-export interface McpManagedConnection<Connection extends McpManagedConnectionHandle = McpManagedConnectionHandle> extends McpToolClient {
+export interface McpManagedConnection<Connection extends McpManagedConnectionHandle = McpManagedConnectionHandle> extends McpToolClient, McpResourceClient, McpPromptClient {
   connect(): Promise<Connection>;
   reconnect(): Promise<Connection>;
   close(): Promise<void>;
@@ -76,6 +185,11 @@ export interface McpManagedConnection<Connection extends McpManagedConnectionHan
 export interface McpManagedHttpClientOptions extends McpHttpClientOptions {
   reconnectOnToolCallError?: boolean;
   healthCheck?: (connection: McpHttpClientConnection) => Promise<void>;
+}
+
+export interface McpManagedStdioClientOptions extends McpStdioClientOptions {
+  reconnectOnToolCallError?: boolean;
+  healthCheck?: (connection: McpStdioClientConnection) => Promise<void>;
 }
 
 export class McpConnectionUnavailableError extends Error {
@@ -109,20 +223,81 @@ const DEFAULT_MCP_RESULT_SCHEMA: JSONSchema = {
 
 export async function connectMcpHttpClient(options: McpHttpClientOptions): Promise<McpHttpClientConnection> {
   const url = options.url instanceof URL ? options.url : new URL(options.url);
-  const client = new Client({
-    name: options.clientName ?? DEFAULT_CLIENT_NAME,
-    version: options.clientVersion ?? DEFAULT_CLIENT_VERSION
-  });
+  const client = createMcpSdkClient(options);
   const transport = new StreamableHTTPClientTransport(url, options.transport);
   await client.connect(transport);
 
   return {
-    client,
+    client: createMcpClientAdapter(client),
+    rawClient: client,
     transport,
     url,
     close: () => client.close(),
     terminateSession: () => transport.terminateSession()
   };
+}
+
+export async function connectMcpStdioClient(options: McpStdioClientOptions): Promise<McpStdioClientConnection> {
+  if (typeof process === 'undefined' || !process.versions?.node) {
+    throw new Error('MCP stdio transport requires a Node.js runtime');
+  }
+
+  const { StdioClientTransport } = await import(/* @vite-ignore */ '@modelcontextprotocol/sdk/client/stdio.js');
+  const client = createMcpSdkClient(options);
+  const transport = new StdioClientTransport({
+    command: options.command,
+    args: options.args,
+    env: options.env,
+    cwd: options.cwd,
+    stderr: options.stderr
+  });
+  await client.connect(transport);
+
+  return {
+    client: createMcpClientAdapter(client),
+    rawClient: client,
+    transport,
+    close: () => client.close(),
+    terminateSession: () => transport.close()
+  };
+}
+
+function createMcpClientAdapter(client: Client): McpClient {
+  return {
+    listTools: (params, options) => client.listTools(params, toSdkRequestOptions(options)),
+    callTool: (params, options) => client.callTool(params, undefined, toSdkRequestOptions(options)),
+    listResources: (params, options) => client.listResources(params, toSdkRequestOptions(options)) as Promise<{ resources: McpResource[]; nextCursor?: string }>,
+    listResourceTemplates: (params, options) => client.listResourceTemplates(params, toSdkRequestOptions(options)) as Promise<{ resourceTemplates: McpResourceTemplate[]; nextCursor?: string }>,
+    readResource: (params, options) => client.readResource(params, toSdkRequestOptions(options)) as Promise<{ contents: McpResourceContents[] }>,
+    subscribeResource: (params, options) => client.subscribeResource(params, toSdkRequestOptions(options)),
+    unsubscribeResource: (params, options) => client.unsubscribeResource(params, toSdkRequestOptions(options)),
+    listPrompts: (params, options) => client.listPrompts(params, toSdkRequestOptions(options)) as Promise<{ prompts: McpPrompt[]; nextCursor?: string }>,
+    getPrompt: (params, options) => client.getPrompt(params, toSdkRequestOptions(options)) as Promise<McpPromptResult>,
+    complete: (params, options) => client.complete(params, toSdkRequestOptions(options))
+  };
+}
+
+function createMcpSdkClient(options: {
+  clientName?: string;
+  clientVersion?: string;
+  capabilities?: ClientCapabilities;
+  elicitationHandler?: McpElicitationHandler;
+}): Client {
+  const client = new Client(
+    {
+      name: options.clientName ?? DEFAULT_CLIENT_NAME,
+      version: options.clientVersion ?? DEFAULT_CLIENT_VERSION
+    },
+    {
+      capabilities: options.capabilities ?? (options.elicitationHandler ? { elicitation: { form: {} } } : undefined)
+    }
+  );
+
+  if (options.elicitationHandler) {
+    client.setRequestHandler(ElicitRequestSchema, request => options.elicitationHandler!(request.params));
+  }
+
+  return client;
 }
 
 export function createManagedMcpHttpConnection(options: McpManagedHttpClientOptions): McpManagedConnection<McpHttpClientConnection> {
@@ -133,6 +308,17 @@ export function createManagedMcpHttpConnection(options: McpManagedHttpClientOpti
     reconnectOnToolCallError,
     healthCheck,
     connect: () => connectMcpHttpClient(connectionOptions)
+  });
+}
+
+export function createManagedMcpStdioConnection(options: McpManagedStdioClientOptions): McpManagedConnection<McpStdioClientConnection> {
+  const { reconnectOnToolCallError, healthCheck, ...connectionOptions } = options;
+
+  return createManagedMcpConnection({
+    url: `stdio://${options.command}`,
+    reconnectOnToolCallError,
+    healthCheck,
+    connect: () => connectMcpStdioClient(connectionOptions)
   });
 }
 
@@ -153,6 +339,45 @@ export async function listAllMcpTools(client: McpToolClient): Promise<McpTool[]>
   } while (cursor);
 
   return tools;
+}
+
+export async function listAllMcpResources(client: McpResourceClient, options?: McpRequestOptions): Promise<McpResource[]> {
+  const resources: McpResource[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const page = await client.listResources(cursor ? { cursor } : undefined, options);
+    resources.push(...page.resources);
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  return resources;
+}
+
+export async function listAllMcpResourceTemplates(client: McpResourceClient, options?: McpRequestOptions): Promise<McpResourceTemplate[]> {
+  const templates: McpResourceTemplate[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const page = await client.listResourceTemplates(cursor ? { cursor } : undefined, options);
+    templates.push(...page.resourceTemplates);
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  return templates;
+}
+
+export async function listAllMcpPrompts(client: McpPromptClient, options?: McpRequestOptions): Promise<McpPrompt[]> {
+  const prompts: McpPrompt[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const page = await client.listPrompts(cursor ? { cursor } : undefined, options);
+    prompts.push(...page.prompts);
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  return prompts;
 }
 
 class ManagedMcpConnection<Connection extends McpManagedConnectionHandle> implements McpManagedConnection<Connection> {
@@ -280,12 +505,56 @@ class ManagedMcpConnection<Connection extends McpManagedConnectionHandle> implem
     };
   }
 
-  async listTools(params?: { cursor?: string }): Promise<{ tools: McpTool[]; nextCursor?: string }> {
-    return this.withReconnect(() => this.requireConnection().client.listTools(params), 'MCP listTools failed');
+  async listTools(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ tools: McpTool[]; nextCursor?: string }> {
+    return this.withReconnect(() => this.requireConnection().client.listTools(params, options), 'MCP listTools failed');
   }
 
-  async callTool(params: { name: string; arguments?: JsonObject }): Promise<unknown> {
-    return this.withReconnect(() => this.requireConnection().client.callTool(params), `MCP tool "${params.name}" failed`);
+  async callTool(params: { name: string; arguments?: JsonObject }, options?: McpRequestOptions): Promise<unknown> {
+    return this.withReconnect(() => this.requireConnection().client.callTool(params, options), `MCP tool "${params.name}" failed`);
+  }
+
+  async listResources(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resources: McpResource[]; nextCursor?: string }> {
+    return this.withReconnect(() => this.resourceClient().listResources(params, options), 'MCP listResources failed');
+  }
+
+  async listResourceTemplates(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ resourceTemplates: McpResourceTemplate[]; nextCursor?: string }> {
+    return this.withReconnect(() => this.resourceClient().listResourceTemplates(params, options), 'MCP listResourceTemplates failed');
+  }
+
+  async readResource(params: { uri: string }, options?: McpRequestOptions): Promise<{ contents: McpResourceContents[] }> {
+    return this.withReconnect(() => this.resourceClient().readResource(params, options), `MCP resource "${params.uri}" failed`);
+  }
+
+  async subscribeResource(params: { uri: string }, options?: McpRequestOptions): Promise<unknown> {
+    const client = this.resourceClient();
+    if (!client.subscribeResource) {
+      throw new Error('MCP resource subscriptions are not supported by this connection');
+    }
+    return this.withReconnect(() => client.subscribeResource!(params, options), `MCP subscribeResource "${params.uri}" failed`);
+  }
+
+  async unsubscribeResource(params: { uri: string }, options?: McpRequestOptions): Promise<unknown> {
+    const client = this.resourceClient();
+    if (!client.unsubscribeResource) {
+      throw new Error('MCP resource subscriptions are not supported by this connection');
+    }
+    return this.withReconnect(() => client.unsubscribeResource!(params, options), `MCP unsubscribeResource "${params.uri}" failed`);
+  }
+
+  async listPrompts(params?: { cursor?: string }, options?: McpRequestOptions): Promise<{ prompts: McpPrompt[]; nextCursor?: string }> {
+    return this.withReconnect(() => this.promptClient().listPrompts(params, options), 'MCP listPrompts failed');
+  }
+
+  async getPrompt(params: { name: string; arguments?: Record<string, string> }, options?: McpRequestOptions): Promise<McpPromptResult> {
+    return this.withReconnect(() => this.promptClient().getPrompt(params, options), `MCP prompt "${params.name}" failed`);
+  }
+
+  async complete(params: { ref: { type: 'ref/prompt'; name: string } | { type: 'ref/resource'; uri: string }; argument: { name: string; value: string } }, options?: McpRequestOptions): Promise<unknown> {
+    const client = this.promptClient();
+    if (!client.complete) {
+      throw new Error('MCP prompt completion is not supported by this connection');
+    }
+    return this.withReconnect(() => client.complete!(params, options), 'MCP prompt completion failed');
   }
 
   getConnection(): Connection | undefined {
@@ -319,6 +588,22 @@ class ManagedMcpConnection<Connection extends McpManagedConnectionHandle> implem
     }
 
     return this.connection;
+  }
+
+  private resourceClient(): McpResourceClient {
+    const client = this.requireConnection().client as unknown as McpResourceClient;
+    if (typeof client.listResources !== 'function' || typeof client.listResourceTemplates !== 'function' || typeof client.readResource !== 'function') {
+      throw new Error('MCP resources are not supported by this connection');
+    }
+    return client;
+  }
+
+  private promptClient(): McpPromptClient {
+    const client = this.requireConnection().client as unknown as McpPromptClient;
+    if (typeof client.listPrompts !== 'function' || typeof client.getPrompt !== 'function') {
+      throw new Error('MCP prompts are not supported by this connection');
+    }
+    return client;
   }
 
   private async withReconnect<T>(operation: () => Promise<T>, message: string): Promise<T> {
@@ -534,6 +819,19 @@ async function defaultMcpHealthCheck(connection: McpManagedConnectionHandle): Pr
   }
 
   await client.listTools();
+}
+
+function toSdkRequestOptions(options?: McpRequestOptions): McpSdkRequestOptions | undefined {
+  if (!options) {
+    return undefined;
+  }
+
+  return {
+    signal: options.signal,
+    timeout: options.timeoutMs,
+    maxTotalTimeout: options.maxTotalTimeoutMs,
+    onprogress: options.onProgress
+  };
 }
 
 async function ignoreCloseError(closePromise: Promise<void>): Promise<void> {

@@ -91,7 +91,9 @@ client tools.
 ### `@mido-agent/client-web`
 
 - Implements `SSE down + POST up`.
+- Exposes `AgentEndpoint` and a switchable transport for local loopback or remote server endpoints.
 - Exposes `useAgentRun`, `useToolCalls`, and `usePendingInteractiveTools`.
+- Provides `HttpAgentInvoker` and an allowlisted `remote_agent` client tool for delegated runs.
 - Keeps browser automation tool definitions beside the browser adapter boundary.
 - Provides a minimal reference panel for demo and integration debugging.
 
@@ -102,6 +104,7 @@ client tools.
 - Executes registered `client_auto` tools locally and resumes the server run.
 - Surfaces `client_interactive` tool calls as pending snapshot state for app UI approval.
 - Implements `URLSessionSSETransport` for the same `SSE down + POST up` HTTP contract as the web client.
+- Provides `AgentEndpoint`, `ManagedMcpHttpClient`, and MCP-to-client-tool mapping helpers.
 
 ### `mido-conformance`
 
@@ -168,6 +171,10 @@ MCP tools reuse the normal tool policy matrix.
 
 For client-side MCP, the client keeps the execute handler locally but sends the serializable tool definition to the server in `RunStartRequest.clientTools`. The server advertises those tools to the model for that run, then checkpoints when the model calls one. The client receives the tool call, executes the local MCP client, and resumes with a normal `RunResumeRequest`.
 
+## Delegated remote agents
+
+The web client can register a `remote_agent` client tool backed by `HttpAgentInvoker`. The parent run pauses on that client tool. The invoker starts a child run on the remote endpoint, forwards only an explicit allowlist of `client_auto` definitions, executes child client tool calls locally, and resumes the child run with the resulting tool output. The remote server owns the child checkpoint and run id. The parent server never receives executable client handlers.
+
 ## Agent Skills mapping
 
 Agent Skills are instruction/resource packages, not a separate runtime.
@@ -184,6 +191,8 @@ Clients can pass `metadata.enabledSkills` as a preference. The server still sele
 
 Managed browser MCP connections live in `@mido-agent/mcp-core`. Server-side MCP connections use the Rust `mido-mcp` crate and register mapped tools with `mido-server`.
 
+MCP Resources and Prompts remain explicit client APIs. TypeScript Node and Rust desktop/server hosts support stdio transport. Browser clients use Streamable HTTP, and the Swift package uses Streamable HTTP unless its host supplies a process bridge. Elicitation is routed to an application callback. Progress, timeout, and cancellation are request-scoped.
+
 ## Transport contract
 
 ### Downstream
@@ -199,6 +208,7 @@ Managed browser MCP connections live in `@mido-agent/mcp-core`. Server-side MCP 
 - Client sends `RunStartRequest` over HTTP POST.
 - The payload may include `clientTools` for local or client-side MCP tools.
 - Client sends `RunResumeRequest` over HTTP POST.
+- Local and remote endpoints use the same transport contract. A local PC endpoint is a loopback `mido-server-bin` process.
 - The payload includes:
   - `runId`
   - `toolResult.runId`

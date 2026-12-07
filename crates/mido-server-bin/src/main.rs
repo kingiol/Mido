@@ -1,5 +1,6 @@
 use axum::Router;
 use mido_http::router;
+use mido_mcp::{ManagedMcpClient, StreamableHttpClient};
 use mido_protocol::{JsonObject, ToolExecutionPolicy};
 use mido_server::{
     adapters::{OpenAiCompatibleAdapter, OpenAiCompatibleOptions},
@@ -54,12 +55,29 @@ async fn main() {
         runner.register_tool(tool).await;
     }
     runner.register_tool(weather_tool()).await;
+    if let Ok(mcp_url) = env::var("MIDO_SERVER_MCP_URL") {
+        let client = ManagedMcpClient::new(StreamableHttpClient::new(
+            mcp_url.clone(),
+            "mido-server-bin",
+            env!("CARGO_PKG_VERSION"),
+        ));
+        if let Err(error) = client.connect().await {
+            eprintln!("MIDO_SERVER_MCP_URL connection failed: {error}");
+        } else if let Ok(tools) =
+            mido_server::mcp::create_mcp_server_tools(std::sync::Arc::new(client), "mcp_").await
+        {
+            for tool in tools {
+                runner.register_tool(tool).await;
+            }
+        }
+    }
     let runner = Arc::new(runner);
     let app: Router = router(runner);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+    let bind_host = env::var("MIDO_BIND_HOST").unwrap_or_else(|_| "0.0.0.0".into());
+    let listener = tokio::net::TcpListener::bind((bind_host.as_str(), port))
         .await
         .expect("bind server port");
-    println!("Mido Rust server listening on http://0.0.0.0:{port}");
+    println!("Mido Rust server listening on http://{bind_host}:{port}");
     axum::serve(listener, app)
         .await
         .expect("serve HTTP application");

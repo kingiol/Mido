@@ -15,6 +15,10 @@ export {
 
 export { MIDO_PROTOCOL_VERSION, MIDO_SDK_VERSION } from '@mido-agent/client-core';
 export type {
+  AgentInvoker,
+  AgentInvocationRequest,
+  AgentInvocationResult,
+  AgentToolBridge,
   AgentClient,
   AgentTransport,
   ClientSystemPromptContext,
@@ -29,7 +33,10 @@ export type {
   ClientSkillSummary,
   CreateAgentClientOptions,
   CreateAgentSkillManagerOptions,
+  HttpAgentInvokerOptions,
+  RemoteAgentToolOptions,
   CreateManagedMcpHttpClientToolsResult,
+  CreateManagedMcpStdioClientToolsResult,
   McpClientToolMappingOptions,
   McpClientToolRefreshResult,
   McpHttpClientConnection,
@@ -39,7 +46,23 @@ export type {
   McpManagedConnectionStatus,
   McpManagedConnectionStatusListener,
   McpManagedHttpClientOptions,
+  McpManagedStdioClientOptions,
+  McpClient,
+  McpElicitationHandler,
+  McpPrompt,
+  McpPromptArgument,
+  McpPromptClient,
+  McpPromptMessage,
+  McpPromptResult,
+  McpRequestOptions,
+  McpResource,
+  McpResourceClient,
+  McpResourceContents,
+  McpResourceTemplate,
+  McpStdioClientConnection,
+  McpStdioClientOptions,
   McpToolClient,
+  RegisterManagedMcpStdioClientToolsResult,
   RegisterManagedMcpHttpClientToolsResult,
   RegisteredClientTool,
   RetryRunOptions,
@@ -53,10 +76,14 @@ export {
   createManagedMcpConnection,
   createManagedMcpHttpClientTools,
   createManagedMcpHttpConnection,
+  createManagedMcpStdioClientTools,
+  createManagedMcpStdioConnection,
   createMcpClientTools,
+  HttpAgentInvoker,
   McpConnectionUnavailableError,
   refreshMcpClientTools,
-  registerManagedMcpHttpClientTools
+  registerManagedMcpHttpClientTools,
+  registerManagedMcpStdioClientTools
 } from '@mido-agent/client-core';
 
 export interface BrowserSseTransportOptions {
@@ -65,6 +92,28 @@ export interface BrowserSseTransportOptions {
   cancelUrl?: string;
   fetch?: typeof globalThis.fetch;
   headers?: HeadersInit;
+}
+
+export type AgentEndpointKind = 'local' | 'remote';
+
+export interface AgentEndpoint {
+  id: string;
+  kind: AgentEndpointKind;
+  baseUrl: string;
+  headers?: HeadersInit;
+}
+
+export interface AgentEndpointTransport extends AgentTransport {
+  getEndpoint(): AgentEndpoint;
+  setEndpoint(endpoint: AgentEndpoint): void;
+}
+
+export interface CreateAgentEndpointTransportOptions {
+  endpoint: AgentEndpoint;
+  runPath?: string;
+  resumePath?: string;
+  cancelPath?: string;
+  fetch?: typeof globalThis.fetch;
 }
 
 export function createBrowserSseTransport(options: BrowserSseTransportOptions): AgentTransport {
@@ -121,6 +170,37 @@ export function createBrowserSseTransport(options: BrowserSseTransportOptions): 
       const payload = await response.json() as { event?: CoreEvent };
       return payload.event;
     }
+  };
+}
+
+export function createAgentEndpointTransport(options: CreateAgentEndpointTransportOptions): AgentEndpointTransport {
+  const runPath = options.runPath ?? '/api/run';
+  const resumePath = options.resumePath ?? '/api/resume';
+  const cancelPath = options.cancelPath ?? '/api/cancel';
+  let endpoint = options.endpoint;
+
+  const createTransport = () => {
+    const baseUrl = endpoint.baseUrl.endsWith('/') ? endpoint.baseUrl : `${endpoint.baseUrl}/`;
+    return createBrowserSseTransport({
+      runUrl: new URL(runPath.replace(/^\//, ''), baseUrl).toString(),
+      resumeUrl: new URL(resumePath.replace(/^\//, ''), baseUrl).toString(),
+      cancelUrl: new URL(cancelPath.replace(/^\//, ''), baseUrl).toString(),
+      headers: endpoint.headers,
+      fetch: options.fetch
+    });
+  };
+
+  return {
+    getEndpoint: () => endpoint,
+    setEndpoint: (nextEndpoint: AgentEndpoint) => {
+      if (!nextEndpoint.baseUrl.trim()) {
+        throw new Error('Agent endpoint baseUrl cannot be empty');
+      }
+      endpoint = nextEndpoint;
+    },
+    startRun: (request, requestOptions) => createTransport().startRun(request, requestOptions),
+    resume: (request, requestOptions) => createTransport().resume(request, requestOptions),
+    cancelRun: request => createTransport().cancelRun?.(request)
   };
 }
 

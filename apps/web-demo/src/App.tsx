@@ -3,22 +3,35 @@ import { useEffect, useMemo, useState } from "react";
 import {
   createAgentClient,
   createAgentSkillManager,
-  createBrowserSseTransport,
+  createAgentEndpointTransport,
+  HttpAgentInvoker,
   registerManagedMcpHttpClientTools,
   useAgentRun,
   usePendingInteractiveTools,
   useToolCalls,
 } from "@mido-agent/client-web";
-import type { ClientSkillStore, ClientSkillSummary } from "@mido-agent/client-web";
+import type {
+  AgentEndpoint,
+  AgentEndpointTransport,
+  ClientSkillStore,
+  ClientSkillSummary,
+} from "@mido-agent/client-web";
 import { buildRunTrace, type AgentMessage } from "@mido-agent/protocol-core";
 
 import { exportEventsAsJsonl } from "./export-jsonl.js";
 import { DEMO_CLIENT_SYSTEM_PROMPT } from "../prompts.js";
 
-const transport = createBrowserSseTransport({
-  runUrl: "/api/run",
-  resumeUrl: "/api/resume",
-  cancelUrl: "/api/cancel",
+const localEndpoint: AgentEndpoint = {
+  id: "local",
+  kind: "local",
+  baseUrl: window.location.origin,
+};
+const remoteBaseUrl = getEnv("VITE_MIDO_REMOTE_BASE_URL");
+const remoteEndpoint: AgentEndpoint | undefined = remoteBaseUrl
+  ? { id: "remote", kind: "remote", baseUrl: remoteBaseUrl }
+  : undefined;
+const transport: AgentEndpointTransport = createAgentEndpointTransport({
+  endpoint: localEndpoint,
 });
 
 type RemoteMcpStatus =
@@ -53,6 +66,21 @@ const demoClient = createAgentClient({
   systemPrompt: DEMO_CLIENT_SYSTEM_PROMPT,
   skillManager: demoSkillManager,
 });
+const delegatedAgentBaseUrl = getEnv("VITE_MIDO_DELEGATE_AGENT_BASE_URL");
+const delegatedAgentToolAllowlist = getEnv("VITE_MIDO_DELEGATE_TOOL_ALLOWLIST")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+if (delegatedAgentBaseUrl) {
+  demoClient.registerRemoteAgentTool({
+    invoker: new HttpAgentInvoker({
+      runUrl: new URL("/api/run", delegatedAgentBaseUrl).toString(),
+      resumeUrl: new URL("/api/resume", delegatedAgentBaseUrl).toString(),
+      cancelUrl: new URL("/api/cancel", delegatedAgentBaseUrl).toString(),
+    }),
+    toolAllowlist: delegatedAgentToolAllowlist,
+  });
+}
 const tencentMapMcpRegistration = registerTencentMapMcpTools();
 
 demoClient.registerClientTool({
@@ -150,6 +178,7 @@ interface ChatTurn {
 
 export function App() {
   const [input, setInput] = useState("weather in shanghai");
+  const [endpointId, setEndpointId] = useState("local");
   const [providerLabel, setProviderLabel] = useState("loading...");
   const [reasoningLabel, setReasoningLabel] = useState("loading...");
   const [skillCatalogStatus, setSkillCatalogStatus] =
@@ -166,6 +195,9 @@ export function App() {
   );
   const busy =
     snapshot.status === "running" || snapshot.status === "awaiting_client_tool";
+  const activeEndpoint = endpointId === "remote" && remoteEndpoint
+    ? remoteEndpoint
+    : localEndpoint;
   const chatTurns = toChatTurns(snapshot.conversationMessages);
   const canRetry =
     !busy &&
@@ -196,6 +228,7 @@ export function App() {
   };
 
   useEffect(() => {
+    transport.setEndpoint(activeEndpoint);
     let cancelled = false;
 
     tencentMapMcpRegistration.then((result) => {
@@ -204,7 +237,7 @@ export function App() {
       }
     });
 
-    fetch("/api/health")
+    fetch(new URL("/api/health", activeEndpoint.baseUrl))
       .then(async (response) => response.json())
       .then((payload) => {
         if (cancelled) {
@@ -227,7 +260,7 @@ export function App() {
         }
       });
 
-    fetch("/api/skills")
+    fetch(new URL("/api/skills", activeEndpoint.baseUrl))
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Skill catalog returned ${response.status}`);
@@ -264,7 +297,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeEndpoint]);
 
   const submitPrompt = async (prompt: string) => {
     const text = prompt.trim();
@@ -357,9 +390,26 @@ export function App() {
               <h2>Scenarios</h2>
               <p>Use a preset or type your own message.</p>
             </div>
-            <span className={`status status-${snapshot.status}`}>
-              {snapshot.status}
-            </span>
+            <div className="endpoint-controls">
+              <label htmlFor="agent-endpoint">Agent</label>
+              <select
+                id="agent-endpoint"
+                value={endpointId}
+                onChange={(event) => {
+                  setEndpointId(event.target.value);
+                  snapshot.clearConversation();
+                }}
+                disabled={busy}
+              >
+                <option value="local">Local PC</option>
+                <option value="remote" disabled={!remoteEndpoint}>
+                  Remote server{remoteEndpoint ? "" : " unavailable"}
+                </option>
+              </select>
+              <span className={`status status-${snapshot.status}`}>
+                {snapshot.status}
+              </span>
+            </div>
           </header>
 
           <div className="prompt-group-list">
@@ -501,7 +551,7 @@ export function App() {
               <strong>{formatSkillLabel(skillCatalogStatus, skills)}</strong>
             </div>
             <div>
-              API health: <code>GET /api/health</code>
+              Agent endpoint: <strong>{activeEndpoint.baseUrl}</strong>
             </div>
           </div>
 
@@ -754,6 +804,13 @@ function getTencentMapMcpKey(): string {
   return (
     (import.meta as ImportMeta & { env?: Record<string, string | undefined> })
       .env?.VITE_TENCENT_MAP_MCP_KEY ?? ""
+  ).trim();
+}
+
+function getEnv(name: string): string {
+  return (
+    (import.meta as ImportMeta & { env?: Record<string, string | undefined> })
+      .env?.[name] ?? ""
   ).trim();
 }
 
