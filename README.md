@@ -265,7 +265,7 @@ VITE_MIDO_DELEGATE_TOOL_ALLOWLIST=client:getLocation
 
 The web demo exposes an Agent endpoint selector. `pnpm demo:local` binds the Rust server to `127.0.0.1` for a local PC loop. Set `VITE_MIDO_REMOTE_BASE_URL` to enable the remote endpoint. Set `VITE_MIDO_DELEGATE_AGENT_BASE_URL` to register the `remote_agent` client tool. Its allowlist controls which local `client_auto` tools or MCP tools can be forwarded to the delegated run.
 
-The Rust server accepts `MIDO_BIND_HOST` for loopback binding and `MIDO_SERVER_MCP_URL` for startup registration of server-side MCP tools.
+The Rust server accepts `MIDO_BIND_HOST` for loopback binding, `MIDO_SERVER_MCP_URL` for remote startup registration, and `MIDO_SERVER_MCP_COMMAND` with `MIDO_SERVER_MCP_ARGS` or `MIDO_SERVER_MCP_CWD` for local stdio MCP tools.
 
 The demo server reads env files in both locations:
 

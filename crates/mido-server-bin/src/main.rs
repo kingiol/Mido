@@ -1,6 +1,6 @@
 use axum::Router;
 use mido_http::router;
-use mido_mcp::{ManagedMcpClient, StreamableHttpClient};
+use mido_mcp::{ManagedMcpClient, StdioMcpClient, StreamableHttpClient};
 use mido_protocol::{JsonObject, ToolExecutionPolicy};
 use mido_server::{
     adapters::{OpenAiCompatibleAdapter, OpenAiCompatibleOptions},
@@ -71,6 +71,37 @@ async fn main() {
             }
         }
     }
+    if let Ok(command) = env::var("MIDO_SERVER_MCP_COMMAND") {
+        let args = env::var("MIDO_SERVER_MCP_ARGS")
+            .ok()
+            .map(|value| parse_mcp_args(&value))
+            .unwrap_or_default();
+        let cwd = env::var("MIDO_SERVER_MCP_CWD").ok();
+        match StdioMcpClient::with_options(
+            command,
+            args,
+            "mido-server-bin",
+            env!("CARGO_PKG_VERSION"),
+            None,
+            cwd,
+            None,
+        )
+        .await
+        {
+            Ok(client) => {
+                if let Err(error) = client.connect().await {
+                    eprintln!("MIDO_SERVER_MCP_COMMAND connection failed: {error}");
+                } else if let Ok(tools) =
+                    mido_server::mcp::create_mcp_server_tools(Arc::new(client), "mcp_").await
+                {
+                    for tool in tools {
+                        runner.register_tool(tool).await;
+                    }
+                }
+            }
+            Err(error) => eprintln!("MIDO_SERVER_MCP_COMMAND start failed: {error}"),
+        }
+    }
     let runner = Arc::new(runner);
     let app: Router = router(runner);
     let bind_host = env::var("MIDO_BIND_HOST").unwrap_or_else(|_| "0.0.0.0".into());
@@ -81,6 +112,11 @@ async fn main() {
     axum::serve(listener, app)
         .await
         .expect("serve HTTP application");
+}
+
+fn parse_mcp_args(value: &str) -> Vec<String> {
+    serde_json::from_str(value)
+        .unwrap_or_else(|_| value.split_whitespace().map(str::to_owned).collect())
 }
 
 fn weather_tool() -> RegisteredTool {

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use mido_protocol::{JsonObject, JsonSchema, JsonValue, ToolDefinition, ToolExecutionPolicy};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -158,6 +159,46 @@ pub struct McpProgressNotification {
     pub message: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerCapabilities {
+    #[serde(default)]
+    pub tools: Option<Value>,
+    #[serde(default)]
+    pub resources: Option<Value>,
+    #[serde(default)]
+    pub prompts: Option<Value>,
+    #[serde(default)]
+    pub completion: Option<Value>,
+    #[serde(default)]
+    pub elicitation: Option<Value>,
+    #[serde(default)]
+    pub logging: Option<Value>,
+    #[serde(default)]
+    pub roots: Option<Value>,
+    #[serde(default)]
+    pub sampling: Option<Value>,
+    #[serde(default)]
+    pub tasks: Option<Value>,
+}
+
+impl McpServerCapabilities {
+    pub fn supports(&self, capability: &str) -> bool {
+        match capability {
+            "tools" => self.tools.is_some(),
+            "resources" => self.resources.is_some(),
+            "prompts" => self.prompts.is_some(),
+            "completion" => self.completion.is_some(),
+            "elicitation" => self.elicitation.is_some(),
+            "logging" => self.logging.is_some(),
+            "roots" => self.roots.is_some(),
+            "sampling" => self.sampling.is_some(),
+            "tasks" => self.tasks.is_some(),
+            _ => false,
+        }
+    }
+}
+
 pub type McpElicitationHandler = Arc<
     dyn Fn(
             McpElicitationRequest,
@@ -173,7 +214,7 @@ pub struct McpRequestOptions {
     pub on_progress: Option<Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum McpConnectionState {
     Idle,
@@ -184,12 +225,14 @@ pub enum McpConnectionState {
     Failed,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConnectionStatus {
     pub state: McpConnectionState,
     pub url: String,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub capabilities: Option<McpServerCapabilities>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -209,6 +252,8 @@ pub enum McpError {
     Protocol(String),
     #[error("MCP capability is unsupported: {0}")]
     Unsupported(String),
+    #[error("MCP server does not advertise capability: {0}")]
+    CapabilityUnavailable(String),
     #[error("MCP request cancelled")]
     Cancelled,
 }
@@ -266,6 +311,7 @@ pub struct StreamableHttpClient {
     client_name: String,
     client_version: String,
     state: Arc<Mutex<ConnectionState>>,
+    elicitation_handler: Option<McpElicitationHandler>,
 }
 
 #[derive(Default)]
@@ -273,6 +319,7 @@ struct ConnectionState {
     initialized: bool,
     session_id: Option<String>,
     request_id: u64,
+    capabilities: Option<McpServerCapabilities>,
 }
 
 impl StreamableHttpClient {
@@ -287,7 +334,26 @@ impl StreamableHttpClient {
             client_name: client_name.into(),
             client_version: client_version.into(),
             state: Arc::new(Mutex::new(ConnectionState::default())),
+            elicitation_handler: None,
         }
+    }
+
+    pub fn with_elicitation_handler(mut self, handler: McpElicitationHandler) -> Self {
+        self.elicitation_handler = Some(handler);
+        self
+    }
+
+    pub async fn capabilities(&self) -> Option<McpServerCapabilities> {
+        self.state.lock().await.capabilities.clone()
+    }
+
+    async fn ensure_capability(&self, capability: &str) -> Result<(), McpError> {
+        if let Some(capabilities) = self.capabilities().await {
+            if !capabilities.supports(capability) {
+                return Err(McpError::CapabilityUnavailable(capability.into()));
+            }
+        }
+        Ok(())
     }
 
     pub async fn connect(&self) -> Result<(), McpError> {
@@ -296,7 +362,7 @@ impl StreamableHttpClient {
                 "initialize",
                 json!({
                     "protocolVersion": "2025-06-18",
-                    "capabilities": {},
+                    "capabilities": {"elicitation": {"form": {}}},
                     "clientInfo": { "name": self.client_name, "version": self.client_version }
                 }),
             )
@@ -306,6 +372,11 @@ impl StreamableHttpClient {
                 "initialize response missing serverInfo".into(),
             ));
         }
+        let capabilities = result
+            .get("capabilities")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok());
+        self.state.lock().await.capabilities = capabilities;
         self.state.lock().await.initialized = true;
         let _ = self.request("notifications/initialized", json!({})).await;
         Ok(())
@@ -354,7 +425,10 @@ impl StreamableHttpClient {
             .send();
         let response = if let Some(cancellation) = options.cancellation.clone() {
             tokio::select! {
-                _ = cancellation.cancelled() => return Err(McpError::Cancelled),
+                _ = cancellation.cancelled() => {
+                    let _ = self.send_cancelled(id).await;
+                    return Err(McpError::Cancelled);
+                },
                 response = request => response.map_err(|error| McpError::Request(error.to_string()))?,
             }
         } else if let Some(timeout) = options.timeout {
@@ -372,18 +446,143 @@ impl StreamableHttpClient {
             .get("mcp-session-id")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let body = response
-            .text()
-            .await
-            .map_err(|error| McpError::Request(error.to_string()))?;
         if let Some(session_id) = session_id {
             self.state.lock().await.session_id = Some(session_id);
         }
-        let value = parse_mcp_body_with_progress(&body, options.on_progress.as_ref())?;
+        let stream = response.bytes_stream();
+        tokio::pin!(stream);
+        let mut body = Vec::new();
+        let mut line_buffer = String::new();
+        let mut response_value = None;
+        loop {
+            let chunk = if let Some(cancellation) = options.cancellation.clone() {
+                tokio::select! {
+                    _ = cancellation.cancelled() => {
+                        let _ = self.send_cancelled(id).await;
+                        return Err(McpError::Cancelled);
+                    }
+                    chunk = stream.next() => chunk,
+                }
+            } else {
+                stream.next().await
+            };
+            let Some(chunk) = chunk else { break };
+            let chunk = chunk.map_err(|error| McpError::Request(error.to_string()))?;
+            body.extend_from_slice(&chunk);
+            line_buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(index) = line_buffer.find('\n') {
+                let line = line_buffer[..index].trim_end_matches('\r').to_owned();
+                line_buffer.drain(..=index);
+                if let Some(value) = parse_mcp_line(&line) {
+                    if value.get("method") == Some(&Value::String("notifications/progress".into()))
+                    {
+                        dispatch_progress(&value, options.on_progress.as_ref());
+                        continue;
+                    }
+                    if value.get("method") == Some(&Value::String("elicitation/create".into())) {
+                        self.handle_http_elicitation(&value).await?;
+                        continue;
+                    }
+                    if value.get("id") == Some(&json!(id)) {
+                        response_value = Some(value);
+                    }
+                }
+            }
+        }
+        if !line_buffer.trim().is_empty() {
+            if let Some(value) = parse_mcp_line(line_buffer.trim()) {
+                if value.get("method") == Some(&Value::String("notifications/progress".into())) {
+                    dispatch_progress(&value, options.on_progress.as_ref());
+                } else if value.get("method") == Some(&Value::String("elicitation/create".into())) {
+                    self.handle_http_elicitation(&value).await?;
+                } else if value.get("id") == Some(&json!(id)) {
+                    response_value = Some(value);
+                }
+            }
+        }
+        let value = response_value
+            .or_else(|| parse_mcp_body(&String::from_utf8_lossy(&body)).ok())
+            .ok_or_else(|| {
+                McpError::Protocol(
+                    "MCP response did not contain a matching JSON-RPC response".into(),
+                )
+            })?;
         if let Some(error) = value.get("error") {
             return Err(McpError::Protocol(error.to_string()));
         }
         Ok(value.get("result").cloned().unwrap_or(value))
+    }
+
+    async fn handle_http_elicitation(&self, message: &Value) -> Result<(), McpError> {
+        let Some(handler) = &self.elicitation_handler else {
+            return self
+                .send_jsonrpc_response(
+                    message.get("id").cloned().unwrap_or(Value::Null),
+                    json!({"action":"decline"}),
+                )
+                .await;
+        };
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let request = serde_json::from_value::<McpElicitationRequest>(params)
+            .map_err(|error| McpError::Protocol(error.to_string()))?;
+        let result = handler(request).await?;
+        self.send_jsonrpc_response(
+            message.get("id").cloned().unwrap_or(Value::Null),
+            serde_json::to_value(result).map_err(|error| McpError::Protocol(error.to_string()))?,
+        )
+        .await
+    }
+
+    async fn send_jsonrpc_response(&self, id: Value, result: Value) -> Result<(), McpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json, text/event-stream"),
+        );
+        if let Some(session_id) = &self.state.lock().await.session_id {
+            headers.insert(
+                "mcp-session-id",
+                HeaderValue::from_str(session_id)
+                    .map_err(|error| McpError::Request(error.to_string()))?,
+            );
+        }
+        self.client
+            .post(&self.url)
+            .headers(headers)
+            .json(&json!({"jsonrpc":"2.0","id":id,"result":result}))
+            .send()
+            .await
+            .map_err(|error| McpError::Request(error.to_string()))?
+            .error_for_status()
+            .map_err(|error| McpError::Request(error.to_string()))?;
+        Ok(())
+    }
+
+    async fn send_cancelled(&self, id: u64) -> Result<(), McpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json, text/event-stream"),
+        );
+        if let Some(session_id) = &self.state.lock().await.session_id {
+            headers.insert(
+                "mcp-session-id",
+                HeaderValue::from_str(session_id)
+                    .map_err(|error| McpError::Request(error.to_string()))?,
+            );
+        }
+        self.client
+            .post(&self.url)
+            .headers(headers)
+            .json(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id,"reason":"cancelled"}}))
+            .send()
+            .await
+            .map_err(|error| McpError::Request(error.to_string()))?
+            .error_for_status()
+            .map_err(|error| McpError::Request(error.to_string()))?;
+        Ok(())
     }
 }
 
@@ -404,6 +603,7 @@ impl ManagedMcpClient {
                 state: McpConnectionState::Idle,
                 url,
                 last_error: None,
+                capabilities: None,
             })),
         }
     }
@@ -412,7 +612,9 @@ impl ManagedMcpClient {
         self.status.lock().await.state = McpConnectionState::Connecting;
         match self.inner.connect().await {
             Ok(()) => {
-                self.status.lock().await.state = McpConnectionState::Ready;
+                let mut status = self.status.lock().await;
+                status.state = McpConnectionState::Ready;
+                status.capabilities = self.inner.capabilities().await;
                 Ok(())
             }
             Err(error) => {
@@ -608,6 +810,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("tools").await?;
         let result = self
             .request(
                 "tools/list",
@@ -627,6 +830,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("tools").await?;
         self.request(
             "tools/call",
             json!({ "name": name, "arguments": arguments.unwrap_or_default() }),
@@ -643,6 +847,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("tools").await?;
         self.request_with_options(
             "tools/call",
             json!({ "name": name, "arguments": arguments.unwrap_or_default() }),
@@ -655,6 +860,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("resources").await?;
         let result = self
             .request(
                 "resources/list",
@@ -673,6 +879,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("resources").await?;
         let result = self
             .request(
                 "resources/templates/list",
@@ -688,6 +895,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("resources").await?;
         let result = self
             .request("resources/read", json!({ "uri": uri }))
             .await?;
@@ -705,6 +913,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("prompts").await?;
         let result = self
             .request(
                 "prompts/list",
@@ -724,6 +933,7 @@ impl McpToolClient for StreamableHttpClient {
         if !self.state.lock().await.initialized {
             self.connect().await?;
         }
+        self.ensure_capability("prompts").await?;
         let result = self
             .request(
                 "prompts/get",
@@ -1160,6 +1370,7 @@ fn parse_mcp_body(body: &str) -> Result<Value, McpError> {
     ))
 }
 
+#[cfg(test)]
 fn parse_mcp_body_with_progress(
     body: &str,
     on_progress: Option<&Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
@@ -1192,6 +1403,29 @@ fn parse_mcp_body_with_progress(
     }
 
     parse_mcp_body(body)
+}
+
+fn parse_mcp_line(line: &str) -> Option<Value> {
+    let payload = line
+        .strip_prefix("data:")
+        .map(str::trim)
+        .unwrap_or(line.trim());
+    serde_json::from_str(payload).ok()
+}
+
+fn dispatch_progress(
+    value: &Value,
+    on_progress: Option<&Arc<dyn Fn(McpProgressNotification) + Send + Sync>>,
+) {
+    let Some(callback) = on_progress else {
+        return;
+    };
+    let Some(params) = value.get("params") else {
+        return;
+    };
+    if let Ok(progress) = serde_json::from_value::<McpProgressNotification>(params.clone()) {
+        callback(progress);
+    }
 }
 
 #[cfg(test)]
@@ -1242,5 +1476,19 @@ mod tests {
         let value = parse_mcp_body_with_progress(body, Some(&callback)).expect("payload");
         assert_eq!(value["result"]["ok"], json!(true));
         assert_eq!(updates.lock().expect("updates").clone(), vec![0.25]);
+    }
+
+    #[test]
+    fn negotiates_capabilities_without_treating_missing_capabilities_as_failure() {
+        let capabilities: McpServerCapabilities = serde_json::from_value(json!({
+            "tools": {"listChanged": true},
+            "resources": {},
+            "prompts": {"listChanged": true}
+        }))
+        .expect("capabilities");
+        assert!(capabilities.supports("tools"));
+        assert!(capabilities.supports("resources"));
+        assert!(capabilities.supports("prompts"));
+        assert!(!capabilities.supports("sampling"));
     }
 }
