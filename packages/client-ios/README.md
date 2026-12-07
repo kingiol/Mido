@@ -69,7 +69,7 @@ for tool in mcpTools {
 }
 ```
 
-The same client exposes explicit Resources and Prompts APIs. Requests accept a timeout and progress callback, and Swift task cancellation cancels the underlying URLSession operation. Elicitation is delivered through the optional `McpElicitationHandler` callback so the host app can present its own UI. iOS uses the HTTP adapter. stdio requires a host-provided process bridge.
+The same client exposes explicit Resources, Prompts, completion, subscriptions, and Tasks APIs. Requests accept a timeout and progress callback, and Swift task cancellation cancels the underlying URLSession operation. MCP notifications and elicitation are delivered through optional host callbacks. iOS uses the HTTP adapter. stdio requires a host-provided process bridge.
 
 ## Verify
 

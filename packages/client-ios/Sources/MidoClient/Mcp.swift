@@ -146,6 +146,60 @@ public struct McpPromptPage: Codable, Equatable, Sendable {
   }
 }
 
+public struct McpCompletionResult: Codable, Equatable, Sendable {
+  public var completion: McpCompletionValues
+
+  public init(completion: McpCompletionValues) {
+    self.completion = completion
+  }
+}
+
+public struct McpCompletionValues: Codable, Equatable, Sendable {
+  public var values: [String]
+  public var total: Int?
+  public var hasMore: Bool?
+
+  public init(values: [String], total: Int? = nil, hasMore: Bool? = nil) {
+    self.values = values
+    self.total = total
+    self.hasMore = hasMore
+  }
+}
+
+public struct McpTask: Codable, Equatable, Sendable {
+  public var taskId: String
+  public var status: String
+  public var statusMessage: String?
+  public var pollInterval: Double?
+
+  public init(taskId: String, status: String, statusMessage: String? = nil, pollInterval: Double? = nil) {
+    self.taskId = taskId
+    self.status = status
+    self.statusMessage = statusMessage
+    self.pollInterval = pollInterval
+  }
+}
+
+public struct McpTaskPage: Codable, Equatable, Sendable {
+  public var tasks: [McpTask]
+  public var nextCursor: String?
+
+  public init(tasks: [McpTask], nextCursor: String? = nil) {
+    self.tasks = tasks
+    self.nextCursor = nextCursor
+  }
+}
+
+public struct McpNotification: Codable, Equatable, Sendable {
+  public var method: String
+  public var params: JSONValue?
+
+  public init(method: String, params: JSONValue? = nil) {
+    self.method = method
+    self.params = params
+  }
+}
+
 public struct McpElicitationRequest: Codable, Equatable, Sendable {
   public var message: String
   public var mode: String?
@@ -195,6 +249,7 @@ public struct McpRequestOptions: Sendable {
 }
 
 public typealias McpElicitationHandler = @Sendable (McpElicitationRequest) async throws -> McpElicitationResult
+public typealias McpNotificationHandler = @Sendable (McpNotification) -> Void
 
 public enum McpConnectionState: String, Codable, Equatable, Sendable {
   case idle
@@ -254,6 +309,34 @@ public extension McpToolClient {
   func getPrompt(name: String, arguments: [String: String]?) async throws -> McpPromptResult {
     throw McpClientError.unsupported("prompt get")
   }
+
+  func subscribeResource(uri: String) async throws {
+    throw McpClientError.unsupported("resource subscribe")
+  }
+
+  func unsubscribeResource(uri: String) async throws {
+    throw McpClientError.unsupported("resource unsubscribe")
+  }
+
+  func completePrompt(name: String, argumentName: String, value: String) async throws -> McpCompletionResult {
+    throw McpClientError.unsupported("prompt completion")
+  }
+
+  func listTasks(cursor: String?) async throws -> McpTaskPage {
+    throw McpClientError.unsupported("tasks")
+  }
+
+  func getTask(taskId: String) async throws -> McpTask {
+    throw McpClientError.unsupported("tasks")
+  }
+
+  func getTaskResult(taskId: String) async throws -> JSONValue {
+    throw McpClientError.unsupported("tasks")
+  }
+
+  func cancelTask(taskId: String) async throws -> McpTask {
+    throw McpClientError.unsupported("tasks")
+  }
 }
 
 public struct McpClientToolOptions: Sendable {
@@ -299,6 +382,17 @@ public func listAllMcpPrompts(_ client: any McpToolClient) async throws -> [McpP
   return prompts
 }
 
+public func listAllMcpTasks(_ client: any McpToolClient) async throws -> [McpTask] {
+  var tasks: [McpTask] = []
+  var cursor: String?
+  repeat {
+    let page = try await client.listTasks(cursor: cursor)
+    tasks.append(contentsOf: page.tasks)
+    cursor = page.nextCursor
+  } while cursor != nil
+  return tasks
+}
+
 public func createMcpClientTools(
   _ client: any McpToolClient,
   options: McpClientToolOptions = McpClientToolOptions()
@@ -335,19 +429,22 @@ public actor ManagedMcpHttpClient: McpToolClient {
   private var currentStatus: McpConnectionStatus
   private var cachedTools: [String: McpTool] = [:]
   private let elicitationHandler: McpElicitationHandler?
+  private let notificationHandler: McpNotificationHandler?
 
   public init(
     url: URL,
     clientName: String = "mido-client-ios",
     clientVersion: String = "0.1.0",
     session: URLSession = .shared,
-    elicitationHandler: McpElicitationHandler? = nil
+    elicitationHandler: McpElicitationHandler? = nil,
+    notificationHandler: McpNotificationHandler? = nil
   ) {
     self.url = url
     self.clientName = clientName
     self.clientVersion = clientVersion
     self.session = session
     self.elicitationHandler = elicitationHandler
+    self.notificationHandler = notificationHandler
     self.currentStatus = McpConnectionStatus(state: .idle, url: url.absoluteString)
   }
 
@@ -511,6 +608,48 @@ public actor ManagedMcpHttpClient: McpToolClient {
     return try decodeResult(result, as: McpPromptResult.self)
   }
 
+  public func subscribeResource(uri: String) async throws {
+    try await ensureConnected()
+    _ = try await request(method: "resources/subscribe", params: ["uri": .string(uri)])
+  }
+
+  public func unsubscribeResource(uri: String) async throws {
+    try await ensureConnected()
+    _ = try await request(method: "resources/unsubscribe", params: ["uri": .string(uri)])
+  }
+
+  public func completePrompt(name: String, argumentName: String, value: String) async throws -> McpCompletionResult {
+    try await ensureConnected()
+    let result = try await request(method: "completion/complete", params: [
+      "ref": .object(["type": .string("ref/prompt"), "name": .string(name)]),
+      "argument": .object(["name": .string(argumentName), "value": .string(value)])
+    ])
+    return try decodeResult(result, as: McpCompletionResult.self)
+  }
+
+  public func listTasks(cursor: String? = nil) async throws -> McpTaskPage {
+    try await ensureConnected()
+    let result = try await request(method: "tasks/list", params: cursor.map { ["cursor": .string($0)] } ?? [:])
+    return try decodeResult(result, as: McpTaskPage.self)
+  }
+
+  public func getTask(taskId: String) async throws -> McpTask {
+    try await ensureConnected()
+    let result = try await request(method: "tasks/get", params: ["taskId": .string(taskId)])
+    return try decodeResult(result, as: McpTask.self)
+  }
+
+  public func getTaskResult(taskId: String) async throws -> JSONValue {
+    try await ensureConnected()
+    return try await request(method: "tasks/result", params: ["taskId": .string(taskId)])
+  }
+
+  public func cancelTask(taskId: String) async throws -> McpTask {
+    try await ensureConnected()
+    let result = try await request(method: "tasks/cancel", params: ["taskId": .string(taskId)])
+    return try decodeResult(result, as: McpTask.self)
+  }
+
   private func ensureConnected() async throws {
     if !initialized {
       try await connect()
@@ -556,7 +695,7 @@ public actor ManagedMcpHttpClient: McpToolClient {
     if let value = httpResponse.value(forHTTPHeaderField: "mcp-session-id") {
       sessionID = value
     }
-    let payload = try decodeMcpPayload(data, onProgress: options.onProgress)
+    let payload = try decodeMcpPayload(data, onProgress: options.onProgress, onNotification: notificationHandler)
     if let error = payload.objectValue?["error"] {
       throw McpClientError.protocolError(String(describing: error))
     }
@@ -564,7 +703,11 @@ public actor ManagedMcpHttpClient: McpToolClient {
   }
 }
 
-private func decodeMcpPayload(_ data: Data, onProgress: (@Sendable (McpProgressUpdate) -> Void)? = nil) throws -> JSONValue {
+private func decodeMcpPayload(
+  _ data: Data,
+  onProgress: (@Sendable (McpProgressUpdate) -> Void)? = nil,
+  onNotification: McpNotificationHandler? = nil
+) throws -> JSONValue {
   if let value = try? JSONDecoder.mido.decode(JSONValue.self, from: data) {
     return value
   }
@@ -582,6 +725,8 @@ private func decodeMcpPayload(_ data: Data, onProgress: (@Sendable (McpProgressU
        let params = value.objectValue?["params"],
        let progress = try? decode(params, as: McpProgressUpdate.self) {
       onProgress?(progress)
+    } else if let method = value.objectValue?["method"]?.stringValue {
+      onNotification?(McpNotification(method: method, params: value.objectValue?["params"]))
     } else {
       lastPayload = value
     }

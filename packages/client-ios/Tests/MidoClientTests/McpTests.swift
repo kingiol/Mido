@@ -16,6 +16,13 @@ final class McpTests: XCTestCase {
     XCTAssertNotNil(options.onProgress)
   }
 
+  func testTasksAndCompletionModelsDecode() throws {
+    let task = try JSONDecoder.mido.decode(McpTask.self, from: Data("{\"taskId\":\"task-1\",\"status\":\"working\"}".utf8))
+    XCTAssertEqual(task.taskId, "task-1")
+    let completion = try JSONDecoder.mido.decode(McpCompletionResult.self, from: Data("{\"completion\":{\"values\":[\"a\",\"b\"]}}".utf8))
+    XCTAssertEqual(completion.completion.values, ["a", "b"])
+  }
+
   func testMapsMcpToolsToClientAutoTools() async throws {
     let client = FakeMcpClient()
     let tools = try await createMcpClientTools(client, options: McpClientToolOptions(namePrefix: "device_"))
